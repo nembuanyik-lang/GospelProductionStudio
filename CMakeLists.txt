@@ -4,7 +4,7 @@
 # =============================================================================
 cmake_minimum_required(VERSION 3.22)
 
-project(GospelProductionStudio VERSION 1.3.1 LANGUAGES C CXX)
+project(GospelProductionStudio VERSION 1.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -97,6 +97,8 @@ target_sources(GospelProductionStudio PRIVATE
     Source/Stems.cpp
     Source/Help.cpp
     Source/Learn.cpp
+    Source/Psalmist.cpp
+    Source/PsalmistWindow.cpp
     Source/LearnCourse.cpp
     Source/Analysis.cpp
     Source/AnalyserPlugin.cpp

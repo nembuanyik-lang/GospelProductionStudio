@@ -1,6 +1,6 @@
 # Gospel Production Studio
 
-**Current build: version 1.3.1.** Runs on Tracktion Engine. All 22 steps of the original plan are done; now working through the improvement plan (Steps 23 to 49) from the professional review.
+**Current build: version 1.4.0.** Runs on Tracktion Engine. All 22 steps of the original plan are done; now working through the improvement plan (Steps 23 to 49) from the professional review.
 
 Stage 0 set up the GitHub build and produced the first version of the studio: the **Studio Shell**. It opens with the professional interface, connects to your audio device, plays a test tone, and detects your keyboard (YPT-240), which you can then play.
 
@@ -67,6 +67,21 @@ From version 0.4.0 the app updates itself from your GitHub Releases:
 | 22. Chord detection, stem separation and the help assistant | **Done in 1.0.0**. The plan is complete |
 
 Built along the way, outside the plan: the drum grid, My Sounds and loops that follow the tempo. The older test sections below keep the numbers they were delivered with (for example "Step 16 test: Vocal tuning" is plan Step 13).
+
+---
+
+## Psalmist link test (1.4.0): import and export files
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Psalmist on the phone: Backup, "Save full backup". Send the .zip to the laptop | The file is on the laptop |
+| 2 | Song Library, "Psalmist", "Import songs from Psalmist...", pick the .zip | A list of your songs with key, tempo, chords and recordings; new songs are ticked |
+| 3 | Click "Import" | A summary; the songs are in the Song Library with words, key, tempo and scripture |
+| 4 | Open an imported song that has a Chord Chart or Melody Writer chords | Sections and chords are on the Chord Track; a "Melody" track has the tune if you wrote one |
+| 5 | A phone recording (WebM or M4A) | Kept in the song's folder under "From Psalmist" (Windows cannot play it yet) |
+| 6 | Change the words, then "Psalmist", "Send ... to Psalmist", "Include an MP3" | A file "<song> - for Psalmist.zip" in Documents\Gospel Production Studio\To Psalmist |
+| 7 | On the phone: Backup, Restore, pick that file, "Add what's missing" | The song shows the new words and a "Studio mix" memo; your other songs are untouched |
+| 8 | A song made in the Studio, sent to Psalmist | It appears as a new song on the phone |
 
 ---
 
