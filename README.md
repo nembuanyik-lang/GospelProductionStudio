@@ -1,6 +1,6 @@
 # Gospel Production Studio
 
-**Current build: version 1.4.0.** Runs on Tracktion Engine. All 22 steps of the original plan are done; now working through the improvement plan (Steps 23 to 49) from the professional review.
+**Current build: version 1.5.1.** Runs on Tracktion Engine. All 22 steps of the original plan are done; now working through the improvement plan (Steps 23 to 49) from the professional review.
 
 Stage 0 set up the GitHub build and produced the first version of the studio: the **Studio Shell**. It opens with the professional interface, connects to your audio device, plays a test tone, and detects your keyboard (YPT-240), which you can then play.
 
@@ -67,6 +67,22 @@ From version 0.4.0 the app updates itself from your GitHub Releases:
 | 22. Chord detection, stem separation and the help assistant | **Done in 1.0.0**. The plan is complete |
 
 Built along the way, outside the plan: the drum grid, My Sounds and loops that follow the tempo. The older test sections below keep the numbers they were delivered with (for example "Step 16 test: Vocal tuning" is plan Step 13).
+
+---
+
+## Learn (Part 3) test (1.5.0): mastery
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Click Learn | 14 modules and 54 lessons; modules 11 to 14 (More tools, Project: a worship ballad, The craft, Fixing problems yourself) are at the end |
+| 2 | Lesson 11.1 | Step 1 explains that the Chord Track makes no sound by itself; "Insert at playhead" and "Chords to notes..." tick their tasks; Play now sounds |
+| 3 | Lesson 11.2, step 3 (drum grid open), choose Makossa | The task ticks |
+| 4 | Lesson 11.4: press A on a track, then click on its line | Both tasks tick |
+| 5 | Lesson 12.1: set the tempo to 70 and add sections up to six | Both tasks tick |
+| 6 | Lesson 13.2: set the Studio tempo to 115 | The task ticks |
+| 7 | Lesson 14.2, step 4, "Show me" | Engine & Devices opens and "Check recording delay..." glows |
+| 8 | The lesson list on the right | Each step shows a whole first sentence (no lone "Remember:" or "2.") |
+| 9 | Learn, "Print the handbook" | All 54 lessons are in it |
 
 ---
 
