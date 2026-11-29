@@ -2,6 +2,7 @@
 
 #include "SongListPanel.h"
 #include "SongEditor.h"
+#include "PsalmistWindow.h"
 
 //==============================================================================
 //  Song Library page: list on the left, the selected song on the right.
@@ -10,8 +11,16 @@ class LibraryPage final : public juce::Component
 {
 public:
     LibraryPage (SongLibrary& lib, MemoRecorder& memo)
-        : listPanel (lib), editor (lib, memo)
+        : library (lib), listPanel (lib), editor (lib, memo)
     {
+        listPanel.onPsalmist = [this]
+        {
+            juce::Component::SafePointer<LibraryPage> safe (this);
+            PsalmistWindow::showMenu (listPanel.getPsalmistButton(), library, listPanel.getSelectedId(),
+                                      [safe] { if (safe != nullptr) safe->editor.flush(); },
+                                      [safe] (const juce::String& id) { if (safe != nullptr) { safe->listPanel.refresh(); safe->listPanel.selectSong (id); } });
+        };
+
         listPanel.onSongSelected = [this] (const juce::String& id)
         {
             if (id.isEmpty())
@@ -58,6 +67,7 @@ public:
     }
 
 private:
+    SongLibrary&  library;
     SongListPanel listPanel;
     SongEditor    editor;
 

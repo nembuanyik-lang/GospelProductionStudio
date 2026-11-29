@@ -15,6 +15,23 @@ namespace Percussion
         return s;
     }
 
+    const std::vector<Sound>& kitSounds()
+    {
+        static const std::vector<Sound> s {
+            { 35, "Kick 2" }, { 36, "Kick" }, { 37, "Rim click" }, { 38, "Snare" }, { 40, "Snare 2" },
+            { 41, "Low floor tom" }, { 42, "Closed hat" }, { 43, "Floor tom" }, { 44, "Pedal hat" }, { 45, "Low tom" },
+            { 46, "Open hat" }, { 47, "Mid tom" }, { 48, "High-mid tom" }, { 49, "Crash" }, { 50, "High tom" },
+            { 51, "Ride" }, { 52, "China" }, { 53, "Ride bell" }, { 55, "Splash" }, { 57, "Crash 2" }, { 59, "Ride 2" },
+        };
+        return s;
+    }
+
+    bool isKitNote (int note)
+    {
+        for (auto& s : kitSounds()) if (s.note == note) return true;
+        return false;
+    }
+
     bool handles (int note)
     {
         for (auto& s : sounds()) if (s.note == note) return true;
@@ -99,9 +116,27 @@ namespace Percussion
             return;
         }
 
-        if (! handles (note))
+        if (! handles (note) && ! isKitNote (note))
             return;
+
+        // A closed or pedal hi-hat stops an open one, as on a real kit
+        if (note == 42 || note == 44)
+            for (auto& x : voices)
+                if (x.active && x.note == 46) x.active = false;
+
         auto& v = allocate (note);
+
+        auto tom = [&] (float f, float pan)
+        {
+            mode (v, f, 0.9f, 0.38f, f * 1.45f, 0.025f); mode (v, f * 1.59f, 0.22f * bright, 0.16f); mode (v, f * 2.14f, 0.1f * bright, 0.08f);
+            setNoise (v, 1800, 0.8f, 0.18f * bright, 0.012f); v.pan = pan;
+        };
+        auto cymbal = [&] (float base, float decay, float noiseAmp, float pan)
+        {
+            mode (v, base, 0.07f, decay * 0.7f); mode (v, base * 2.76f, 0.06f, decay * 0.6f); mode (v, base * 5.4f, 0.05f, decay * 0.5f);
+            mode (v, base * 8.93f, 0.04f, decay * 0.4f);
+            setNoise (v, 7500, 0.5f, noiseAmp * (0.6f + 0.4f * bright), decay, 0.002f, true); v.pan = pan;
+        };
 
         switch (note)
         {
@@ -139,6 +174,33 @@ namespace Percussion
             case woodblock:  mode (v, 1000, 0.6f, 0.05f); mode (v, 2700, 0.25f * bright, 0.02f); setNoise (v, 3000, 1.0f, 0.12f, 0.002f); v.pan = 0.15f; break;
             case woodblockLow: mode (v, 700, 0.6f, 0.06f); mode (v, 1890, 0.25f * bright, 0.025f); setNoise (v, 2500, 1.0f, 0.12f, 0.002f); v.pan = 0.15f; break;
             case clap:       setNoise (v, 1200, 0.9f, 0.35f, 0.1f); v.repeats = 3; v.repeatGap = 0.009f; v.pan = 0.0f; break;
+
+            // ---- the drum kit ----
+            case 35:
+            case 36:         mode (v, note == 35 ? 48.0f : 55.0f, 1.1f, 0.32f, 150, 0.028f); mode (v, 110, 0.18f, 0.06f);
+                             setNoise (v, 3200, 1.0f, 0.22f * bright, 0.004f); v.pan = 0.0f; break;
+            case 37:         mode (v, 1720, 0.45f, 0.02f); mode (v, 460, 0.3f, 0.03f); setNoise (v, 4200, 1.0f, 0.3f, 0.008f); v.pan = 0.05f; break;
+            case 38:
+            case 40:         mode (v, note == 40 ? 200.0f : 185.0f, 0.55f, 0.11f, 240, 0.01f); mode (v, 330, 0.28f, 0.07f);
+                             setNoise (v, 5200, 0.6f, 0.75f * bright, 0.15f, 0.0f, true); v.pan = 0.05f; break;
+            case 42:         mode (v, 7100, 0.05f, 0.03f); setNoise (v, 9500, 0.6f, 0.55f * bright, 0.035f, 0.0f, true); v.pan = -0.3f; break;
+            case 44:         setNoise (v, 8500, 0.6f, 0.4f, 0.028f, 0.003f, true); v.pan = -0.3f; break;
+            case 46:         mode (v, 7100, 0.05f, 0.3f); mode (v, 10300, 0.04f, 0.25f); setNoise (v, 9000, 0.6f, 0.55f * bright, 0.38f, 0.0f, true); v.pan = -0.3f; break;
+            case 41:         tom (73, 0.35f); break;
+            case 43:         tom (87, 0.3f); break;
+            case 45:         tom (110, 0.15f); break;
+            case 47:         tom (131, 0.0f); break;
+            case 48:         tom (156, -0.1f); break;
+            case 50:         tom (185, -0.2f); break;
+            case 49:
+            case 57:         cymbal (note == 57 ? 455.0f : 410.0f, 1.5f, 0.6f, note == 57 ? 0.4f : -0.35f); break;
+            case 52:         cymbal (380, 1.1f, 0.65f, 0.45f); break;
+            case 55:         cymbal (620, 0.6f, 0.5f, -0.2f); break;
+            case 51:
+            case 59:         mode (v, 520, 0.12f, 1.2f); mode (v, 1480, 0.1f, 0.9f); mode (v, 3230, 0.08f, 0.6f); mode (v, 5120, 0.05f, 0.4f);
+                             setNoise (v, 9000, 0.6f, 0.18f * bright, 0.5f, 0.0f, true); v.pan = 0.35f; break;
+            case 53:         mode (v, 760, 0.42f, 0.9f); mode (v, 1880, 0.25f, 0.6f); mode (v, 2600, 0.15f, 0.45f); mode (v, 4100, 0.06f, 0.3f);
+                             setNoise (v, 6000, 1.0f, 0.12f, 0.01f); v.pan = 0.35f; break;
             default: break;
         }
         for (int i = 0; i < v.numModes; ++i) v.modes[(size_t) i].amp *= 0.2f + 0.8f * vel;

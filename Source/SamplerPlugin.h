@@ -61,7 +61,7 @@ public:
     bool isMySounds() const                                      { return instrumentId.get() == "mysounds"; }
     bool isGuitar() const                                        { return guitarSound.load() >= 0; }
     bool isPercussion() const                                    { return percussionMode.load() >= 0; }
-    bool hasBuiltInSound() const                                 { return isGuitar() || isPercussion(); }
+    bool hasBuiltInSound() const                                 { return isGuitar() || isPercussion() || drumKit.load(); }
 
 private:
     struct Voice
@@ -84,7 +84,8 @@ private:
     void noteOn (int note, int velocity);
     void noteOff (int note);
     void releaseVoice (Voice&);
-    void startRegion (const Sfz::Region&, int note, int velocity, float extraGainDb);
+    bool startRegion (const Sfz::Region&, int note, int velocity, float extraGainDb);
+    bool playable (const Sfz::Region&) const;
     void renderVoices (juce::AudioBuffer<float>&, int start, int num);
     Voice* findFreeVoice();
 

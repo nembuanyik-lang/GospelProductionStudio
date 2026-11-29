@@ -10,6 +10,12 @@ SongLibrary::SongLibrary()
     reload();
 }
 
+SongLibrary::SongLibrary (const juce::File& rootFolder) : root (rootFolder)
+{
+    root.createDirectory();
+    reload();
+}
+
 void SongLibrary::reload()
 {
     songs.clear();

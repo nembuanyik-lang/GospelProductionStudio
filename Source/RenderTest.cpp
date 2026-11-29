@@ -3,6 +3,7 @@
 #include "Takes.h"
 #include "RenderTest.h"
 #include "Learn.h"
+#include "Psalmist.h"
 #include "Loops.h"
 #include "Timing.h"
 #include "Harmony.h"
@@ -1719,6 +1720,31 @@ namespace RenderTest
                           << juce::String (shaker, 1) << " dB" << (conga > -36.0f && shaker > -40.0f && between < conga - 20.0f && std::abs (f - 330.0) < 15.0 ? "  ok" : "  FAILED") << std::endl;
             }
 
+            // 3b. Every row of the drum grid makes a sound, even before the Drum Kit pack is downloaded
+            {
+                const int rows[] = { 49, 51, 53, 46, 42, 44, 50, 47, 45, 43, 38, 37, 39, 36 };
+                const auto out = folder.getChildFile ("kit_every_row.wav");
+                render (engine, out, SamplerPlugin::xmlTypeName,
+                        [] (te::Plugin& p) { dynamic_cast<SamplerPlugin&> (p).instrumentId = "drums"; },
+                        [&] (te::MidiList& seq)
+                        {
+                            for (int i = 0; i < 14; ++i)          // one hit per 1.5 beats (1 s at 90 BPM)
+                                seq.addNote (rows[i], te::BeatPosition::fromBeats (i * 1.5), te::BeatDuration::fromBeats (0.2), 110, 0, nullptr);
+                        }, 15.0);
+                double sr = 44100.0;
+                const auto b = load (out, sr);
+                juce::StringArray silent;
+                float quietest = 0.0f;
+                for (int i = 0; i < 14; ++i)
+                {
+                    const auto hit = rmsDb (b, sr, i, i + 0.08);
+                    quietest = juce::jmin (quietest, hit);
+                    if (hit < -42.0f) silent.add (juce::String (rows[i]));
+                }
+                std::cout << "  every drum-grid row sounds (kick, snare, toms, hi-hats, cymbals): quietest " << juce::String (quietest, 1) << " dB"
+                          << (silent.isEmpty() ? juce::String() : ", silent: " + silent.joinIntoString (" ")) << (silent.isEmpty() ? "  ok" : "  FAILED") << std::endl;
+            }
+
             // 4. The groove pack: every groove has whole bars, the African ones use the percussion
             {
                 int bad = 0, african = 0, cameroon = 0;
@@ -2420,6 +2446,381 @@ namespace RenderTest
             }
         }
 
+
+
+        //======================================================================
+        //  Never silent: gaps in a sound pack, and samples that cannot be read
+        //======================================================================
+        void neverSilentTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "never silent:" << std::endl;
+            const double sr = 44100.0;
+            auto tone = [sr] (const juce::File& f, double hz)
+            {
+                juce::AudioBuffer<float> b (2, (int) (sr * 1.0));
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                {
+                    const auto v = (float) (0.5 * std::sin (juce::MathConstants<double>::twoPi * hz * i / sr) * std::exp (-i / sr * 2.0));
+                    b.setSample (0, i, v); b.setSample (1, i, v);
+                }
+                if (auto w = WavFiles::writer (f, sr, 2, 16))
+                    w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            };
+            auto load = [] (const juce::File& f)
+            {
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                juce::AudioBuffer<float> b;
+                if (auto r = std::unique_ptr<juce::AudioFormatReader> (fm.createReaderFor (f)))
+                {
+                    b.setSize ((int) r->numChannels, (int) r->lengthInSamples);
+                    r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+                }
+                return b;
+            };
+            auto levelAt = [sr] (const juce::AudioBuffer<float>& b, double t)
+            {
+                const int s0 = (int) (t * sr), n = (int) (0.2 * sr);
+                if (b.getNumSamples() < s0 + n) return -100.0f;
+                return juce::Decibels::gainToDecibels (b.getRMSLevel (0, s0, n), -100.0f);
+            };
+
+            // A piano pack with only middle C recorded (loud layer only) and a C5 whose sample is missing
+            const bool realPiano = SoundPacks::isInstalled ("piano-grand"), realKit = SoundPacks::isInstalled ("drums-acoustic");
+            if (realPiano || realKit)
+            {
+                std::cout << "  (real sound packs installed here: skipped)  ok" << std::endl;
+                return;
+            }
+            const auto piano = SoundPacks::getPackFolder ("piano-grand");
+            piano.getChildFile ("samples").createDirectory();
+            tone (piano.getChildFile ("samples").getChildFile ("c4.wav"), 261.63);
+            piano.getChildFile ("Grand.sfz").replaceWithText ("<control> default_path=\n"
+                "<region> sample=samples/c4.wav lokey=60 hikey=60 pitch_keycenter=60 lovel=64 hivel=127\n"
+                "<region> sample=samples/missing.wav lokey=72 hikey=72 pitch_keycenter=72\n");
+            piano.getChildFile ("pack.json").replaceWithText ("{ \"id\": \"piano-grand\", \"version\": \"test\" }");
+            Sfz::Library::getInstance().forget (piano.getChildFile ("Grand.sfz"));
+            {
+                const auto out = folder.getChildFile ("piano_gaps.wav");
+                const int notes[] = { 36, 48, 60, 72 };
+                const int vels[] = { 100, 40, 100, 100 };
+                render (engine, out, SamplerPlugin::xmlTypeName, [] (te::Plugin& p) { dynamic_cast<SamplerPlugin&> (p).instrumentId = "grand"; },
+                        [&] (te::MidiList& seq)
+                        {
+                            for (int i = 0; i < 4; ++i)
+                                seq.addNote (notes[i], te::BeatPosition::fromBeats (1.5 + i * 1.5), te::BeatDuration::fromBeats (1.0), vels[i], 0, nullptr);
+                        }, 6.0);
+                const auto b = load (out);
+                juce::String levels;
+                bool ok = b.getNumSamples() > 0;
+                for (int i = 0; i < 4; ++i)
+                {
+                    const auto l = levelAt (b, 1.0 + i * 1.0);
+                    levels << (i ? ", " : "") << notes[i] << ": " << juce::String (l, 1) << " dB";
+                    ok = ok && l > -40.0f;
+                }
+                std::cout << "  piano with gaps (only C4 recorded, soft layer and C5 missing): " << levels << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // A drum kit with a kick, and a floor tom whose sample cannot be read
+            const auto kit = SoundPacks::getPackFolder ("drums-acoustic");
+            kit.getChildFile ("samples").createDirectory();
+            tone (kit.getChildFile ("samples").getChildFile ("kick.wav"), 60.0);
+            kit.getChildFile ("Kit.sfz").replaceWithText ("<control> default_path=\n"
+                "<region> sample=samples/kick.wav lokey=36 hikey=36 pitch_keycenter=36\n"
+                "<region> sample=samples/missing_tom.wav lokey=43 hikey=43 pitch_keycenter=43\n");
+            kit.getChildFile ("pack.json").replaceWithText ("{ \"id\": \"drums-acoustic\", \"version\": \"test\" }");
+            Sfz::Library::getInstance().forget (kit.getChildFile ("Kit.sfz"));
+            {
+                const auto out = folder.getChildFile ("kit_gaps.wav");
+                render (engine, out, SamplerPlugin::xmlTypeName, [] (te::Plugin& p) { dynamic_cast<SamplerPlugin&> (p).instrumentId = "drums"; },
+                        [] (te::MidiList& seq)
+                        {
+                            seq.addNote (36, te::BeatPosition::fromBeats (1.5), te::BeatDuration::fromBeats (0.3), 110, 0, nullptr);
+                            seq.addNote (43, te::BeatPosition::fromBeats (3.0), te::BeatDuration::fromBeats (0.3), 110, 0, nullptr);
+                            seq.addNote (50, te::BeatPosition::fromBeats (4.5), te::BeatDuration::fromBeats (0.3), 110, 0, nullptr);
+                        }, 5.0);
+                const auto b = load (out);
+                const auto kick = levelAt (b, 1.0), floorTom = levelAt (b, 2.0), highTom = levelAt (b, 3.0);
+                const bool ok = kick > -40.0f && floorTom > -40.0f && highTom > -40.0f;
+                std::cout << "  drum kit with a broken floor tom and no high tom: kick " << juce::String (kick, 1) << " dB, floor tom "
+                          << juce::String (floorTom, 1) << " dB, high tom " << juce::String (highTom, 1) << " dB" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+            piano.deleteRecursively();
+            kit.deleteRecursively();
+            Sfz::Library::getInstance().forget (piano.getChildFile ("Grand.sfz"));
+            Sfz::Library::getInstance().forget (kit.getChildFile ("Kit.sfz"));
+        }
+
+
+        //======================================================================
+        //  Psalmist link (by file)
+        //======================================================================
+        void psalmistTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "psalmist link:" << std::endl;
+            auto str = [] (const juce::var& v) { return v.toString(); };
+            auto same = [] (double x, double y) { return std::abs (x - y) < 1.0e-6; };
+            const auto base = folder.getChildFile ("psalmist");
+            base.deleteRecursively();
+            base.createDirectory();
+
+            // ---- A Psalmist full backup, as Psalmist v138 writes it ----
+            const juce::String songsJson = R"([
+              { "id": "songA1", "title": "You Are Faithful", "author": "Minister Kemamah", "category": "worship", "songKey": "G", "bpm": "76",
+                "themes": ["worship"], "scriptures": ["Lamentations 3:22-23"],
+                "lyrics": "Verse 1\nMorning by morning\nNew mercies I see\n\nChorus\nYou are faithful",
+                "story": { "when": "2024", "where": "Bamenda", "note": "Came in prayer", "how": "prayer" },
+                "melody": { "key": { "pc": 7, "minor": false }, "bpm": 76, "meter": 4,
+                            "notes": [[67,4],[69,4],[71,8],[null,8],[72,8],[71,8]],
+                            "chart": [[0,16,"G",[]],[16,8,"C",[]],[24,8,"D/F#",[]]],
+                            "sections": { "0": "Verse", "2": "Chorus" } },
+                "stage": "melody", "createdAt": 1717200000000, "updatedAt": 1717300000000 },
+              { "id": "songB2", "title": "Ebenezer", "category": "praise", "songKey": "D", "bpm": 68, "themes": [], "scriptures": [],
+                "lyrics": "Verse 1\nThus far the Lord has helped us\nThus far He has brought us\n\nChorus\nEbenezer Ebenezer\nYou are faithful",
+                "chordChart": "Verse 1\n[D]Thus far the [G]Lord has [A]helped us\n[Bm]Thus far [G]He has [A]brought us\n\nChorus\n[G]Ebenezer [D/F#]Ebenezer\n[Em7]You are [A7sus4]faithful",
+                "createdAt": 1717200000000, "updatedAt": 1717300000000 },
+              { "id": "songC3", "title": "Abba Father", "lyrics": "Abba Father, I adore You", "createdAt": 1717200000000, "updatedAt": 1717300000000 }
+            ])";
+            const juce::String backupJson = "{ \"app\": \"Psalmist\", \"schemaVersion\": 2, \"songs\": " + songsJson + " }";
+            const juce::String manifestJson = R"({ "app": "Psalmist", "version": 1, "part": "everything",
+                "memos": [ { "id": "m1", "songId": "songA1", "name": "Chorus idea", "seconds": 2, "createdAt": 1717200000000, "file": "recordings/memo-m1.wav", "type": "audio/wav" },
+                           { "id": "m2", "songId": "songB2", "name": "Phone take", "seconds": 3, "createdAt": 1717200000000, "file": "recordings/memo-m2.webm", "type": "audio/webm" } ],
+                "audio": [] })";
+            const double sr = 44100.0;
+            juce::MemoryBlock wavData;
+            {
+                juce::AudioBuffer<float> b (1, (int) (sr * 2));
+                for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (0, i, (float) (0.3 * std::sin (juce::MathConstants<double>::twoPi * 392.0 * i / sr)));
+                const auto tmp = base.getChildFile ("tone.wav");
+                if (auto w = WavFiles::writer (tmp, sr, 1, 16))
+                    w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+                tmp.loadFileAsData (wavData);
+                tmp.deleteFile();
+            }
+            const auto zipFile = base.getChildFile ("psalmist-full-backup-20260101.zip");
+            {
+                juce::ZipFile::Builder zb;
+                auto add = [&zb] (const void* data, size_t size, const juce::String& name)
+                { zb.addEntry (std::make_unique<juce::MemoryInputStream> (data, size, true), 0, name, juce::Time::getCurrentTime()); };
+                add (backupJson.toRawUTF8(), backupJson.getNumBytesAsUTF8(), "psalmist-backup.json");
+                add (wavData.getData(), wavData.getSize(), "recordings/memo-m1.wav");
+                const char junk[] = "\x1a\x45\xdf\xa3 not audio Windows can read";
+                add (junk, sizeof (junk), "recordings/memo-m2.webm");
+                add (manifestJson.toRawUTF8(), manifestJson.getNumBytesAsUTF8(), "recordings/index.json");
+                juce::FileOutputStream out (zipFile);
+                zb.writeToStream (out, nullptr);
+            }
+
+            SongLibrary library (base.getChildFile ("Songs"));
+
+            // 1. Reading the file
+            auto package = Psalmist::read (zipFile, library);
+            {
+                const bool ok = package->error.isEmpty() && package->songs.size() == 3 && package->songs[0].recordings.size() == 1
+                             && package->songs[0].summary.contains ("melody") && package->songs[1].summary.contains ("10 chords");
+                std::cout << "  reading a Psalmist full backup: " << (int) package->songs.size() << " songs (" << package->songs[0].summary << " / "
+                          << package->songs[1].summary << ")" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 2. Chord names
+            {
+                Theory::Chord c;
+                int fails = 0;
+                auto expect = [&] (const char* name, int tonic, int root, const char* q, int bass)
+                {
+                    if (! Psalmist::parseChord (name, tonic, c) || c.root != root || c.quality != q || c.bass != bass) { ++fails; std::cout << "    chord " << name << " wrong" << std::endl; }
+                };
+                expect ("G", 7, 0, "", -1);           expect ("D/F#", 7, 7, "", 11);      expect ("Em7", 2, 2, "m7", -1);
+                expect ("A7sus4", 2, 7, "7sus4", -1); expect ("Bbmaj7", 10, 0, "maj7", -1); expect ("F#m7b5", 0, 6, "m7b5", -1);
+                expect ("C2", 0, 0, "add9", -1);      expect ("C6/9", 0, 0, "69", -1);     expect ("Bb/D", 10, 0, "", 4);
+                expect ("Ebm", 3, 0, "m", -1);        expect ("Cdim7", 0, 0, "dim7", -1);  expect ("Abmaj9", 8, 0, "maj9", -1);
+                const bool words = ! Psalmist::parseChord ("Amen", 0, c) && ! Psalmist::parseChord ("Chorus", 0, c) && ! Psalmist::parseChord ("Hallelujah", 0, c);
+                int pc = 0; bool minor = false;
+                const bool keys = Psalmist::parseKey ("F#m", pc, minor) && pc == 6 && minor && Psalmist::parseKey ("Bb", pc, minor) && pc == 10 && ! minor
+                               && Psalmist::parseKey ("G major", pc, minor) && pc == 7;
+                std::cout << "  chord names and keys (G, D/F#, Em7, A7sus4, Bbmaj7, F#m7b5, C2, 6/9, slash chords; \"Amen\" is not a chord)"
+                          << (fails == 0 && words && keys ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 3. A song from the Melody Writer: exact chords and melody, sections from its marks
+            const auto planA = Psalmist::planFor (package->songs[0].raw);
+            {
+                const auto& s = planA.song;
+                const bool details = s.key == "G major" && s.tempo == 76 && s.timeSignature == "4/4" && s.theme == "Worship"
+                                  && s.scripture == "Lamentations 3:22-23" && s.notes.contains ("Came in prayer") && s.notes.contains ("Minister Kemamah");
+                const bool sections = s.sections.size() == 2 && s.sections[0].type == "Verse" && s.sections[0].bars == 2 && s.sections[1].type == "Chorus"
+                                   && s.sections[1].bars == 3 && s.sections[0].lyrics.contains ("Morning") && s.sections[1].lyrics.contains ("faithful");
+                const bool chords = planA.chords.size() == 3 && same (planA.chords[0].first, 0.0) && same (planA.chords[0].second.beats, 8.0)
+                                 && same (planA.chords[1].first, 8.0) && same (planA.chords[2].first, 12.0) && planA.chords[2].second.chord.bass == 11;
+                const bool melody = planA.melody.size() == 5 && planA.melody[0].pitch == 67 && same (planA.melody[0].start, 0.0)
+                                 && planA.melody[3].pitch == 72 && same (planA.melody[3].start, 12.0) && same (planA.melody[3].length, 4.0);
+                std::cout << "  Melody Writer song: G major, 76 BPM, Verse 2 bars + Chorus 3 bars, 3 chords where they were written, "
+                          << (int) planA.melody.size() << " melody notes" << (details && sections && chords && melody ? "  ok" : "  FAILED") << std::endl;
+                if (! (details && sections && chords && melody))
+                    std::cout << "    details " << (int) details << " sections " << (int) sections << " chords " << (int) chords << " melody " << (int) melody
+                              << " (" << s.key << ", " << s.tempo << ", " << s.theme << ", " << (int) s.sections.size() << " sections)" << std::endl;
+            }
+
+            // 4. A chord chart: two bars a line, chords along the words, sections from its labels
+            {
+                const auto plan = Psalmist::planFor (package->songs[1].raw);
+                const auto& s = plan.song;
+                double total = 0.0;
+                for (auto& c : plan.chords) total += c.second.beats;
+                const bool ok = s.key == "D major" && s.tempo == 68 && s.theme == "Praise" && plan.chords.size() == 10 && same (plan.chords[0].first, 0.0)
+                             && std::abs (total - 32.0) < 1.0e-6 && s.sections.size() == 2 && s.sections[0].bars == 4 && s.sections[1].bars == 4
+                             && s.sections[0].lyrics == "Thus far the Lord has helped us\nThus far He has brought us"
+                             && same (plan.chords[3].first, 8.0) && plan.chords[3].second.chord.root == 9 && plan.chords[3].second.chord.quality == "m"
+                             && plan.chords[9].second.chord.quality == "7sus4";
+                std::cout << "  chord chart song: " << (int) plan.chords.size() << " chords over " << total / 4.0 << " bars, Verse and Chorus 4 bars each, words without the chords"
+                          << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 5. Importing: new songs, the voice memo, a phone recording Windows cannot read
+            std::vector<Psalmist::ImportResult> results;
+            for (auto& s : package->songs)
+                results.push_back (Psalmist::importSong (*package, s, library));
+            library.reload();
+            {
+                const auto* a = library.find (results[0].studioId);
+                const auto folderB = library.getSongFolder (results[1].studioId);
+                const bool ok = library.getSongs().size() == 3 && a != nullptr && a->title == "You Are Faithful" && a->tempo == 76
+                             && library.getMemoFile (a->id).existsAsFile() && results[0].recordingsImported == 1 && results[1].recordingsUnreadable == 1
+                             && folderB.getChildFile ("From Psalmist").getNumberOfChildFiles (juce::File::findFiles, "*.webm") == 1
+                             && Psalmist::hasPending (library.getSongFolder (a->id)) && library.find (results[2].studioId)->sections.size() == 1;
+                std::cout << "  importing 3 songs: the WAV memo became the voice memo, the WebM phone take is kept aside, chords wait for the Studio"
+                          << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 6. In the Studio: the chords on the Chord Track, the melody on its track
+            {
+                auto edit = te::createEmptyEdit (engine, juce::File());
+                edit->ensureNumberOfAudioTracks (1);
+                const auto plan = Psalmist::loadPending (library.getSongFolder (results[0].studioId));
+                Psalmist::insertChords (*edit, plan);
+                Psalmist::insertMelody (*te::getAudioTracks (*edit)[0], plan);
+                const auto events = ChordTrack::getEvents (*edit);
+                int notes = 0;
+                for (auto* clip : te::getAudioTracks (*edit)[0]->getClips())
+                    if (auto* mc = dynamic_cast<te::MidiClip*> (clip)) notes += mc->getSequence().getNumNotes();
+                const bool ok = events.size() == 3 && std::abs (events[1].start - 8.0) < 1.0e-6 && std::abs (events[2].start - 12.0) < 1.0e-6 && notes == 5;
+                std::cout << "  in the Studio: " << (int) events.size() << " chords on the Chord Track, " << notes << " notes on the Melody track" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 7. Importing the same file again updates the songs instead of doubling them
+            {
+                auto again = Psalmist::read (zipFile, library);
+                const bool known = ! again->songs.empty() && again->songs[0].studioId == results[0].studioId;
+                const auto r = Psalmist::importSong (*again, again->songs[0], library);
+                library.reload();
+                const bool ok = known && r.updated && r.studioId == results[0].studioId && library.getSongs().size() == 3;
+                std::cout << "  importing again: recognised, updated, still 3 songs" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 8. Sending back: the Psalmist song kept whole, the MP3 (here a WAV) as a recording of it
+            auto readZip = [] (const juce::File& f, juce::var& backup, juce::var& manifest, juce::StringArray& names, bool& stored)
+            {
+                juce::ZipFile z (f);
+                stored = true;
+                for (int i = 0; i < z.getNumEntries(); ++i)
+                {
+                    auto* e = z.getEntry (i);
+                    names.add (e->filename);
+                    if (e->isSymbolicLink || e->uncompressedSize <= 0) continue;
+                }
+                auto text = [&z] (const juce::String& n)
+                {
+                    const auto i = z.getIndexOfFileName (n);
+                    std::unique_ptr<juce::InputStream> in (i >= 0 ? z.createStreamForEntry (i) : nullptr);
+                    return in != nullptr ? in->readEntireStreamAsString() : juce::String();
+                };
+                backup = juce::JSON::parse (text ("psalmist-backup.json"));
+                manifest = juce::JSON::parse (text ("recordings/index.json"));
+                // Stored entries: the local header's method field is 0
+                juce::FileInputStream in (f);
+                juce::MemoryBlock all;
+                in.readIntoMemoryBlock (all);
+                const auto* d = static_cast<const juce::uint8*> (all.getData());
+                for (size_t p = 0; p + 10 < all.getSize(); ++p)
+                    if (d[p] == 0x50 && d[p + 1] == 0x4b && d[p + 2] == 3 && d[p + 3] == 4 && (d[p + 8] | (d[p + 9] << 8)) != 0) stored = false;
+            };
+            const auto outFolder = base.getChildFile ("To Psalmist");
+            const auto mix = base.getChildFile ("You Are Faithful.wav");
+            mix.replaceWithData (wavData.getData(), wavData.getSize());
+            {
+                const auto* a = library.find (results[0].studioId);
+                const auto r = Psalmist::exportSong (*a, library, mix, outFolder);
+                juce::var backup, manifest; juce::StringArray names; bool stored = false;
+                readZip (r.file, backup, manifest, names, stored);
+                const auto& song = backup["songs"][0];
+                const auto& memo = manifest["memos"][0];
+                const bool ok = r.error.isEmpty() && ! r.changed && r.withAudio && str (backup["app"]) == "Psalmist" && str (song["id"]) == "songA1"
+                             && (juce::int64) song["updatedAt"] == (juce::int64) 1717300000000 && song["melody"].isObject() && str (song["stage"]) == "melody"
+                             && str (memo["songId"]) == "songA1" && names.contains (str (memo["file"])) && stored;
+                std::cout << "  sending back unchanged: same Psalmist song (melody, stage kept), the mix as its recording, stored zip" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+            {
+                auto a = *library.find (results[0].studioId);
+                a.sections[0].lyrics = "Morning by morning\nNew mercies I see, Lord";
+                a.key = "A major";
+                library.update (a);
+                const auto r = Psalmist::exportSong (a, library, {}, outFolder);
+                juce::var backup, manifest; juce::StringArray names; bool stored = false;
+                readZip (r.file, backup, manifest, names, stored);
+                const auto& song = backup["songs"][0];
+                const bool ok = r.changed && (juce::int64) song["updatedAt"] > (juce::int64) 1717300000000 && str (song["lyrics"]).contains ("Lord")
+                             && str (song["lyrics"]).startsWith ("Verse") && str (song["songKey"]) == "A" && song["melody"].isObject()
+                             && manifest["memos"].size() == 0;
+                std::cout << "  sending back after changes: newer, new words and key A, melody kept" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+            {
+                const auto id = library.createSong();
+                auto s = *library.find (id);
+                s.title = "New Studio Song"; s.key = "E minor"; s.tempo = 90;
+                s.sections = { { "Verse", "Line one", 0 }, { "Chorus", "Line two", 0 } };
+                library.update (s);
+                const auto r = Psalmist::exportSong (s, library, {}, outFolder);
+                juce::var backup, manifest; juce::StringArray names; bool stored = false;
+                readZip (r.file, backup, manifest, names, stored);
+                const auto& song = backup["songs"][0];
+                const auto newId = str (song["id"]);
+                const bool ok = newId.startsWith ("gps") && newId.length() <= 64 && newId.containsOnly ("abcdefghijklmnopqrstuvwxyz0123456789ABCDEF_-")
+                             && str (song["songKey"]) == "Em" && (int) song["bpm"] == 90 && str (song["lyrics"]) == "Verse\nLine one\n\nChorus\nLine two";
+                // Sending it again updates the same Psalmist song
+                const auto r2 = Psalmist::exportSong (*library.find (id), library, {}, outFolder);
+                juce::var backup2, manifest2; juce::StringArray names2; bool stored2 = false;
+                readZip (r2.file, backup2, manifest2, names2, stored2);
+                const bool sameSong = str (backup2["songs"][0]["id"]) == newId;
+                std::cout << "  a song made in the Studio goes to Psalmist as a new song, and stays the same song next time" << (ok && sameSong ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // Checks against the real Psalmist app (run on Claude's computer, not in the GitHub build)
+            if (auto keep = juce::SystemStats::getEnvironmentVariable ("GPS_PSALMIST_KEEP", {}); keep.isNotEmpty())
+            {
+                outFolder.copyDirectoryTo (juce::File (keep));
+                auto a = *library.find (results[0].studioId);
+                a.sections[1].lyrics = "You are faithful, Lord, forever";
+                library.update (a);
+                Psalmist::exportSong (a, library, mix, juce::File (keep).getChildFile ("withaudio"));
+            }
+            if (auto real = juce::SystemStats::getEnvironmentVariable ("GPS_PSALMIST_REAL_ZIP", {}); real.isNotEmpty())
+            {
+                SongLibrary other (base.getChildFile ("RealSongs"));
+                auto p = Psalmist::read (juce::File (real), other);
+                std::cout << "  real Psalmist backup: " << (p->error.isNotEmpty() ? p->error : juce::String ((int) p->songs.size()) + " songs") << std::endl;
+                for (auto& s : p->songs)
+                {
+                    const auto r = Psalmist::importSong (*p, s, other);
+                    other.reload();
+                    const auto* song = other.find (r.studioId);
+                    const auto plan = Psalmist::loadPending (other.getSongFolder (r.studioId));
+                    std::cout << "    " << s.title << ": " << s.summary << " -> " << song->key << ", " << song->tempo << " BPM, " << (int) song->sections.size()
+                              << " sections, " << (int) plan.chords.size() << " chords, " << (int) plan.melody.size() << " notes, recordings "
+                              << r.recordingsImported << " read / " << r.recordingsUnreadable << " kept aside, memo "
+                              << (other.getMemoFile (r.studioId).existsAsFile() ? "yes" : "no") << std::endl;
+                }
+            }
+        }
 
         //======================================================================
         //  The Learn course (inside the app)
@@ -3887,6 +4288,18 @@ namespace RenderTest
             return true;
         }
 
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_PSALMIST", {}).isNotEmpty())
+        {
+            psalmistTests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_SILENT", {}).isNotEmpty())
+        {
+            neverSilentTests (engine, folder);
+            return true;
+        }
+
         if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_LEARN", {}).isNotEmpty())
         {
             learnTests (folder);
@@ -4042,6 +4455,8 @@ namespace RenderTest
         songSafetyTests (engine, folder);
         livelyBandTests (engine);
         learnTests (folder);
+        neverSilentTests (engine, folder);
+        psalmistTests (engine, folder);
         busTests (engine, folder);
         analyserTests (engine, folder);
         releaseTests (folder);

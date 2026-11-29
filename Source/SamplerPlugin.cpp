@@ -1,4 +1,5 @@
 #include "SamplerPlugin.h"
+#include <limits>
 #include "MySounds.h"
 
 const char* SamplerPlugin::xmlTypeName = "GospelSampler";
@@ -122,7 +123,7 @@ bool SamplerPlugin::kitHasNote (int note) const
 {
     if (const auto* inst = instrument.get())
         for (const auto& r : inst->regions)
-            if (note >= r.lokey && note <= r.hikey) return true;
+            if (note >= r.lokey && note <= r.hikey && r.trigger == Sfz::Trigger::attack && playable (r)) return true;
     return false;
 }
 
@@ -245,11 +246,18 @@ SamplerPlugin::Voice* SamplerPlugin::findFreeVoice()
     return victim;
 }
 
-void SamplerPlugin::startRegion (const Sfz::Region& r, int note, int velocity, float extraGainDb)
+bool SamplerPlugin::playable (const Sfz::Region& r) const
 {
     const auto* inst = instrument.get();
-    if (inst == nullptr || ! juce::isPositiveAndBelow (r.sampleIndex, (int) inst->samples.size()))
-        return;
+    return inst != nullptr && juce::isPositiveAndBelow (r.sampleIndex, (int) inst->samples.size())
+            && inst->samples[(size_t) r.sampleIndex].length > 2;
+}
+
+bool SamplerPlugin::startRegion (const Sfz::Region& r, int note, int velocity, float extraGainDb)
+{
+    const auto* inst = instrument.get();
+    if (inst == nullptr || ! playable (r))
+        return false;
 
     // Choke: this region's group silences regions that are "off by" it (open hi-hat by the pedal hi-hat)
     if (r.group != 0)
@@ -298,6 +306,7 @@ void SamplerPlugin::startRegion (const Sfz::Region& r, int note, int velocity, f
     v->keyDown = true;
     v->sustained = false;
     v->startTime = sampleClock;
+    return true;
 }
 
 void SamplerPlugin::noteOn (int note, int velocity)
@@ -318,15 +327,37 @@ void SamplerPlugin::noteOn (int note, int velocity)
     const auto rnd = random.nextFloat();
     const auto rr = roundRobin[(size_t) note];
 
+    bool started = false;
     for (const auto& r : inst->regions)
     {
         if (r.trigger != Sfz::Trigger::attack) continue;
         if (note < r.lokey || note > r.hikey || velocity < r.lovel || velocity > r.hivel) continue;
         if (rnd < r.lorand || rnd >= r.hirand) continue;
         if (r.seqLength > 1 && (rr % r.seqLength) + 1 != r.seqPosition) continue;
-        startRegion (r, note, velocity, 0.0f);
+        started = startRegion (r, note, velocity, 0.0f) || started;
     }
     roundRobin[(size_t) note] = rr + 1;
+
+    // Never silent: when no recording matches this key and loudness (a gap in the sound pack, or a
+    // sample that could not be read), the nearest playable recording plays instead, tuned to the key.
+    // A drum kit only borrows from the same key (another key is another drum); keys it does not
+    // have at all are played by the built-in drum kit.
+    if (! started)
+    {
+        const Sfz::Region* best = nullptr;
+        int bestScore = std::numeric_limits<int>::max();
+        for (const auto& r : inst->regions)
+        {
+            if (r.trigger != Sfz::Trigger::attack || ! playable (r)) continue;
+            const int keyGap = note < r.lokey ? r.lokey - note : (note > r.hikey ? note - r.hikey : 0);
+            if (keyGap > (drumKit.load() ? 0 : 24)) continue;
+            const int velGap = velocity < r.lovel ? r.lovel - velocity : (velocity > r.hivel ? velocity - r.hivel : 0);
+            const int score = keyGap * 1000 + velGap;
+            if (score < bestScore) { bestScore = score; best = &r; }
+        }
+        if (best != nullptr)
+            startRegion (*best, note, velocity, 0.0f);
+    }
 }
 
 void SamplerPlugin::releaseVoice (Voice& v)
@@ -496,7 +527,7 @@ void SamplerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
         {
             const auto offset = juce::jlimit (0, juce::jmax (0, num - 1), juce::roundToInt (m.getTimeStamp() * sampleRate));
 
-            const bool toSynth = kit ? Percussion::handles (m.getNoteNumber()) && ! kitHasNote (m.getNoteNumber())
+            const bool toSynth = kit ? (Percussion::handles (m.getNoteNumber()) || Percussion::isKitNote (m.getNoteNumber())) && ! kitHasNote (m.getNoteNumber())
                                      : percMode >= 0 && (useFallback || ! kitHasNote (m.getNoteNumber()));
             if (hybrid && (m.isNoteOn() || m.isNoteOff()) && toSynth)
             {

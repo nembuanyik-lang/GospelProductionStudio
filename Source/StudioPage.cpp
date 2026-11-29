@@ -1,6 +1,7 @@
 #include "TempoFollow.h"
 #include "InstrumentPanel.h"
 #include "StudioPage.h"
+#include "Psalmist.h"
 #include "Automation.h"
 #include "ExportPage.h"
 #include "MasteringPage.h"
@@ -547,6 +548,7 @@ void StudioPage::openSong (const juce::String& id)
     songId = id;
     engine.openSong (*song, library.getSongFolder (id).getChildFile ("project.tracktionedit"));
     engine.ensureSections (*song);
+    Psalmist::applyPending (engine, library.getSongFolder (id));        // a song from Psalmist: its chords and melody, once
     timeline.editChanged();
     refreshFromSong();
     resized();                 // the Versions button appears now that a song is open

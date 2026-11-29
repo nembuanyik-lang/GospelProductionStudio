@@ -9,6 +9,7 @@ struct SongSection
 {
     juce::String type   { "Verse" };
     juce::String lyrics;
+    int          bars   { 0 };          // length in the Studio; 0 = the usual length for its type
 };
 
 //==============================================================================

@@ -16,6 +16,11 @@ SongListPanel::SongListPanel (SongLibrary& lib)
     };
     addAndMakeVisible (newButton);
 
+    psalmistButton.setComponentID ("btn.psalmist");
+    psalmistButton.setTooltip ("Bring songs in from Psalmist on your phone, or send this song back to it");
+    psalmistButton.onClick = [this] { if (onPsalmist) onPsalmist(); };
+    addAndMakeVisible (psalmistButton);
+
     searchBox.setTextToShowWhenEmpty ("Search title, lyrics, scripture...", StudioColours::textDim);
     searchBox.onTextChange = [this] { refresh(); };
     addAndMakeVisible (searchBox);
@@ -209,7 +214,12 @@ void SongListPanel::resized()
 {
     auto area = getLocalBounds().reduced (16, 16);
 
-    newButton.setBounds (area.removeFromTop (40));
+    {
+        auto row = area.removeFromTop (40);
+        psalmistButton.setBounds (row.removeFromRight (96));
+        row.removeFromRight (8);
+        newButton.setBounds (row);
+    }
     area.removeFromTop (12);
     searchBox.setBounds (area.removeFromTop (34));
     area.removeFromTop (8);

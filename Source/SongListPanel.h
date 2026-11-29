@@ -17,6 +17,9 @@ public:
 
     std::function<void (const juce::String& id)> onSongSelected;
     std::function<void (const juce::String& id)> onSongCreated;
+    std::function<void()> onPsalmist;                  // the Psalmist button (import / send)
+    juce::String getSelectedId() const                 { return selectedId; }
+    juce::Component& getPsalmistButton()               { return psalmistButton; }
 
     void selectSong (const juce::String& id);
     void selectFirst();
@@ -36,6 +39,7 @@ private:
     SongLibrary& library;
 
     juce::TextButton newButton    { "+ New Song" };
+    juce::TextButton psalmistButton { "Psalmist" };
     juce::TextEditor searchBox;
     juce::ComboBox   statusFilter, themeFilter;
     juce::ListBox    list         { "Songs", this };

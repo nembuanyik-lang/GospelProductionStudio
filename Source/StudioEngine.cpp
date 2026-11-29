@@ -875,7 +875,7 @@ void StudioEngine::ensureSections (const Song& song)
     {
         const auto n = ++seen[s.type];
         const auto name = totals[s.type] > 1 ? s.type + " " + juce::String (n) : s.type;
-        const auto length = barsFor (s.type);
+        const auto length = s.bars > 0 ? s.bars : barsFor (s.type);
 
         te::tempo::BarsAndBeats from, to;
         from.bars = bar;

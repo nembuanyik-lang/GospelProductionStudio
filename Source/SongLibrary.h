@@ -16,6 +16,7 @@ class SongLibrary final : public juce::ChangeBroadcaster
 {
 public:
     SongLibrary();
+    explicit SongLibrary (const juce::File& rootFolder);      // tests: a library in another folder
 
     juce::File getRootFolder() const                          { return root; }
     juce::File getSongFolder (const juce::String& id) const   { return root.getChildFile (id); }

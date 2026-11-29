@@ -26,6 +26,12 @@ namespace Percussion
     struct Sound { int note; const char* name; };
     const std::vector<Sound>& sounds();
     bool handles (int note);
+
+    // A built-in drum kit (kick, snare, toms, hi-hats, cymbals) for the Drum Kit track: it plays
+    // whatever the downloaded kit has no sample for, and everything until the kit is downloaded,
+    // so no row of the drum grid is ever silent.
+    const std::vector<Sound>& kitSounds();
+    bool isKitNote (int note);
     juce::String nameOf (int note);
 
     // GM note numbers

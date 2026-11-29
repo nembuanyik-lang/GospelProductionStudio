@@ -24,6 +24,8 @@ juce::var Song::toVar() const
         auto* so = new juce::DynamicObject();
         so->setProperty ("type",   s.type);
         so->setProperty ("lyrics", s.lyrics);
+        if (s.bars > 0)
+            so->setProperty ("bars", s.bars);
         sectionArray.add (juce::var (so));
     }
     o->setProperty ("sections", sectionArray);
@@ -56,7 +58,7 @@ Song Song::fromVar (const juce::var& v)
 
     if (auto* arr = v["sections"].getArray())
         for (const auto& item : *arr)
-            s.sections.push_back ({ item["type"].toString(), item["lyrics"].toString() });
+            s.sections.push_back ({ item["type"].toString(), item["lyrics"].toString(), juce::jlimit (0, 256, (int) item.getProperty ("bars", 0)) });
     if (v["release"].isObject())
         s.release = v["release"];
 
