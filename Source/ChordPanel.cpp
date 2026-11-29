@@ -319,6 +319,7 @@ ChordPanel::ChordPanel (StudioEngine& e, TimelineView& t)
     loadSaved();
     categoryBox.onChange();
     paletteTab.setToggleState (true, juce::dontSendNotification);
+    paletteTab.setComponentID ("chords.tab.palette");      // the Learn course opens the palette with it
     rebuildPalette();
     showTab (0);
     startTimerHz (4);

@@ -133,15 +133,21 @@ juce::String chordsToNotes (te::Edit& edit, const Theory::Key& key, const NotesO
 
     const auto first = events.front().start;
     const auto last  = events.back().start + events.back().length;
-    juce::StringArray done;
+    juce::StringArray done, replacedBand;
 
     auto makeClip = [&] (te::AudioTrack& track) -> te::MidiClip*
     {
-        // Replace an earlier generated clip on this track.
+        // Replace an earlier generated clip on this track, and the band's part there:
+        // two bass lines (or two piano parts) at once drag and blur.
+        static const juce::Identifier bandId ("gpsBand");        // Backing.cpp marks the band's clips with it
         const auto existing = track.getClips();      // copy: clips are removed while looping
         for (auto* c : existing)
-            if (c->getName() == generatedName)
+        {
+            const bool band = c->state.hasProperty (bandId);
+            if (band) replacedBand.addIfNotAlreadyThere (track.getName());
+            if (band || c->getName() == generatedName)
                 c->removeFromParent();
+        }
 
         auto clip = track.insertMIDIClip (generatedName, te::TimeRange (toTime (first), toTime (last)), nullptr);
         return clip.get();
@@ -203,7 +209,12 @@ juce::String chordsToNotes (te::Edit& edit, const Theory::Key& key, const NotesO
             }
     }
 
-    return done.isEmpty() ? juce::String ("No Keys or Bass track was found.")
-                          : "Chords written to " + done.joinIntoString (" and ") + ".";
+    if (done.isEmpty())
+        return "No Keys or Bass track was found.";
+    juce::String report = "Chords written to " + done.joinIntoString (" and ") + ".";
+    if (! replacedBand.isEmpty())
+        report << " They replace the band's part on " << replacedBand.joinIntoString (" and ")
+               << ", so two parts do not play at once. \"Make the band\" brings the band back.";
+    return report;
 }
 }

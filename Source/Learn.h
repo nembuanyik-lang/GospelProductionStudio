@@ -71,6 +71,11 @@ namespace Learn
         int busCount() const;
         bool masteringOn() const;
         bool hasNamedVersion() const;
+
+        // Part 3
+        double tempo() const;                  // the open song's tempo (BPM)
+        bool hasAutomationLane() const;        // a track shows its automation line (A)
+        bool hasAutomation() const;            // automation points on any track
     };
 
     using Check = std::function<bool (const Context&)>;

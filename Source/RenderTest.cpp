@@ -1595,6 +1595,27 @@ namespace RenderTest
                 std::cout << "  the band plays: " << juce::String (rd != nullptr ? rd->lengthInSamples / rd->sampleRate : 0.0, 1) << " s, peak "
                           << juce::String (juce::Decibels::gainToDecibels (peak), 1) << " dB" << (peak > 0.02f ? "  ok" : "  FAILED") << std::endl;
 
+                // Chords to notes after the band: it replaces the band's bass and keys, never plays on top of them
+                // (two bass lines at once dragged and blurred, reported in a Makossa song)
+                {
+                    ChordTrack::NotesOptions o;
+                    const auto msg = ChordTrack::chordsToNotes (*edit, key, o);
+                    auto clipsOn = [&] (const juce::String& name)
+                    {
+                        int n = 0;
+                        for (auto* t : te::getAudioTracks (*edit)) if (t->getName() == name) n += t->getClips().size();
+                        return n;
+                    };
+                    const auto after = countBand();
+                    const bool ok = clipsOn ("Bass") == 1 && clipsOn ("Keys") == 1 && after.first == 3 && after.second == 2 && msg.contains ("replace the band");
+                    std::cout << "  Chords to notes after the band: one part each on Bass (" << clipsOn ("Bass") << ") and Keys (" << clipsOn ("Keys")
+                              << "), the drums, organ and guitar stay (" << after.first << ")" << (ok ? "  ok" : "  FAILED") << std::endl;
+                    Backing::apply (*edit, key, 4.0, s2);
+                    const auto back = countBand();
+                    std::cout << "  Make the band again: " << back.first << " band clips, " << back.second << " Chords to notes clips"
+                              << (back.first == 5 && back.second == 0 ? "  ok" : "  FAILED") << std::endl;
+                }
+
                 const auto removed = Backing::remove (*edit);
                 std::cout << "  removed: " << removed << (removed == 5 && countBand().first == 0 ? "  ok" : "  FAILED") << std::endl;
                 std::cout << "  report: " << report << std::endl;
@@ -2893,6 +2914,19 @@ namespace RenderTest
                 const int shown = juce::StringArray::fromTokens (text, "\n", {}).size() > 0 ? text.length() - text.replace ("Try it:", "").length() : 0;
                 const bool ok = file.existsAsFile() && missing == 0 && shown / 7 == tries && text.contains ("Quick reference") && text.contains ("Ctrl+P");
                 std::cout << "  the handbook: " << (int) (file.getSize() / 1024) << " KB, every lesson, " << shown / 7 << " \"Try it\" tasks, shortcuts" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 5. Part 3, mastery: modules 11 to 14, the full-song project in order, and the Chord Track explained
+            {
+                int part3 = 0, part3Tasks = 0;
+                for (auto& m : Learn::course())
+                    if (m.title.getIntValue() >= 11)
+                        for (auto& l : m.lessons) { ++part3; for (auto& st : l.steps) if (st.task.isNotEmpty()) ++part3Tasks; }
+                const auto* chords = Learn::findLesson ("11.1");
+                const bool explains = chords != nullptr && chords->why.contains ("no sound");
+                const bool ok = Learn::course().size() == 14 && part3 >= 18 && part3Tasks >= 20 && explains
+                             && Learn::findLesson ("12.1") != nullptr && Learn::findLesson ("12.4") != nullptr && Learn::findLesson ("14.4") != nullptr;
+                std::cout << "  Part 3 (mastery): " << part3 << " lessons, " << part3Tasks << " tasks; lesson 11.1 says chords alone make no sound" << (ok ? "  ok" : "  FAILED") << std::endl;
             }
         }
 

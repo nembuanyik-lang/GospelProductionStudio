@@ -1,7 +1,7 @@
 #include "Learn.h"
 
 //==============================================================================
-//  The course itself: modules, lessons and steps (Part 1: modules 1 to 4).
+//  The course itself: modules, lessons and steps (Part 1: modules 1 to 4, Part 2: 5 to 10, Part 3: 11 to 14).
 //
 //  Targets: "id:..." is a component ID set in the code, "tip:..." matches the
 //  start of a tooltip (the round transport buttons), anything else is the text
@@ -522,8 +522,261 @@ namespace Learn
                     read ("The song is saved by itself every few seconds while you work, and a version is kept every 10 minutes. There is no Save button to forget."),
                     read ("If the power goes, start the app again: \"Welcome back\" offers to open the song. A recording that was cut off is rescued onto a track called \"Rescued recording\"."),
                     read ("Once a week, copy the folder Documents\\Gospel Production Studio to a flash drive or Google Drive. If the laptop is ever lost or broken, your songs are safe."),
-                    read ("That is the whole course. Well done! Use Help (F1) any time, and come back to any lesson when you need it. "
-                          "\"Print the handbook\" on the Learn page gives you all these lessons on paper."),
+                    read ("That is the end of Part 2: you can now make a whole song. Part 3 (modules 11 to 14) takes you to mastery: more tools, "
+                          "two complete songs from start to release, the craft of arranging and mixing, and fixing problems yourself."),
+                } });
+
+                m.push_back (std::move (mod));
+            }
+
+            //==================================================================
+            //  Part 3, Module 11: More tools
+            //==================================================================
+            {
+                Module mod { "11. More tools", "The tools a master uses every day: progressions, African grooves, a real drummer's feel, automation, your own sounds, learning songs by ear, and Psalmist.", {} };
+
+                mod.lessons.push_back ({ "11.1", "Progressions and Chords to notes",
+                    "Chords on the Chord Track are the song's plan: they make no sound by themselves. Here you write a progression and make the keys and bass play it.", 5, "practice:studio",
+                {
+                    openedBy (read ("Remember: the Chord Track is a map, not an instrument. The band (\"Band...\"), \"Chords to notes...\" or your own playing turn it into sound. "
+                          "If you insert a progression and hear nothing, this is why.", "id:chords.palette", "studio"), "id:chords.tab.palette"),
+                    task ("\"Progressions\" lists gospel progressions by name (2-5-1, the 1-4 shout, the Sunday turnaround...). Choose one and listen with \"Hear\".",
+                          "Progressions", "studio", "Open the Progressions tab.", showing ("Insert at playhead")),
+                    openedBy (task ("Click in the ruler where the progression should start, then \"Insert at playhead\". The chords are in the key of the song.",
+                          "Insert at playhead", "studio", "Insert a progression.", [] (const Context& c) { return c.chordCount() >= c.start.chords + 2; }), "Progressions"),
+                    task ("\"Chords to notes...\" writes the chords as real notes: \"Keys and Bass\", \"Keys only\" or \"Bass only\". RH and LH (above it) choose the voicing. Use it OR the band, not both: it replaces the band's piano and bass.",
+                          "Chords to notes...", "studio", "Turn the chords into notes, then press Play.", [] (const Context& c) { return c.noteCount() > c.start.notes; }),
+                    read ("\"Anticipate (push early)\" plays each chord a little before the beat, the way gospel players push. "
+                          "Changed the chords or the key? Run \"Chords to notes...\" (or \"Make the band\") again: the notes are only rewritten when you ask.", "Anticipate (push early)", "studio"),
+                    read ("\"My Progressions\" keeps your own: select chords on the Chord Track, then \"Save selected chords\". Your favourite turnaround is then one click away in every song.", "My Progressions", "studio"),
+                } });
+
+                mod.lessons.push_back ({ "11.2", "Grooves from Cameroon and Africa",
+                    "Makossa, bikutsi, njang, assiko, highlife: the app knows the rhythms of home, for the drums and for the whole band.", 5, "practice:studio",
+                {
+                    read ("First the time signature: most styles are 4/4, but bikutsi is 6/8 and njang 12/8. Choose it here before you choose the groove.", "id:studio.timesig", "studio"),
+                    task ("Open the drum grid: double-click a clip on the Drums track (or an empty place on it).",
+                          {}, "studio", "Open the drum grid.", showing ("id:drums.groove")),
+                    task ("\"Groove\" lists the grooves in groups: Church, Cameroon (Makossa, Assiko, Bend skin, Mangambeu, Bikutsi, Njang), West Africa, Central Africa and Fills. Grooves for another time signature are under \"Other time signatures\".",
+                          "id:drums.groove", "studio", "Fill the clip with an African groove.", [] (const Context& c) { return c.noteCount() > c.start.notes; }),
+                    read ("In the same Groove menu, \"Show the African percussion rows\" adds congas, djembe, talking drum, shakers and bells to the grid. With the African Percussion pack downloaded (Sounds) they are real recordings.", "id:drums.groove"),
+                    task ("The band plays these styles too. \"Band...\", then choose Makossa, Bikutsi, Assiko or Highlife as the Style.",
+                          "Band...", "studio", "Open the band window.", showing ("Make the band")),
+                    openedBy (read ("Each style shows its usual tempo: makossa sits around 110-125, a worship ballad 60-75. Make the band and listen: the bass, guitar and piano play the style's patterns, not just the drums.",
+                          "id:band.style", "studio"), "Band..."),
+                } });
+
+                mod.lessons.push_back ({ "11.3", "A real drummer's feel",
+                    "A grid of perfect hits sounds like a machine. Real drummers lean on some notes and play a little late or early.", 4, "practice:studio",
+                {
+                    task ("Open the drum grid again (double-click a drum clip).", {}, "studio", "Open the drum grid.", showing ("Humanise")),
+                    read ("\"Humanise\" has three kinds of choice. \"A little, at random\" adds small changes. The \"feel\" choices (Gospel, Soul, Highlife, Afrobeat...) move each hit the way real drummers of that style play. \"Back to the grid\" undoes it.", "Humanise"),
+                    read ("\"Groove\", then \"Played by real drummers\", has whole grooves played by real drummers, ready to use as they are."),
+                    read ("Click a hit with the right mouse button to make it an Accent, Soft, or a Ghost note (very soft). A few ghost notes on the snare between the backbeats is the sound of a live gospel drummer."),
+                    task ("Listen with the band: the difference is most clear on the hi-hat.", "tip:Play / Pause", "studio", "Play the song.", [] (const Context& c) { return c.studio().isPlaying(); }),
+                } });
+
+                mod.lessons.push_back ({ "11.4", "Automation: changes during the song",
+                    "A song breathes: the organ swells into the chorus, the guitar drops out for a quiet verse, the song fades at the end. Automation does that for you.", 5, "practice:studio",
+                {
+                    task ("Press A on a track (the small button beside M, S and R): a line for its Volume appears under it.",
+                          "A", "studio", "Show a track's automation line.", [] (const Context& c) { return c.hasAutomationLane(); }),
+                    task ("Choose what to change (Volume, Pan, Reverb send, or an effect setting) and click on the line to add points. Drag a point to move it; right-click it to delete it.",
+                          {}, "studio", "Add automation points.", [] (const Context& c) { return c.hasAutomation(); }),
+                    read ("Or press \"Write\" (beside Punch) and move the track's fader while the song plays: your movements are written as automation. Press Write again to stop writing.", "Write", "studio"),
+                    read ("Ideas: lift the organ 3 dB in each chorus, pull the band down under a spoken word, pan two guitars apart, and a slow fade at the end. Press A again to hide the line."),
+                } });
+
+                mod.lessons.push_back ({ "11.5", "More sounds: packs, your samples and plugins",
+                    "The app's own sounds are only the start. Download real instruments, use your own recordings, or add VST3 plugins you own.", 4, {},
+                {
+                    task ("\"Sounds\" opens the Sound Library: real piano, drums, bass, guitars, African percussion and more, downloaded once (use Wi-Fi). A tick shows what you have.",
+                          "id:btn.sounds", {}, "Open the Sound Library.", panelOpen ("Sound Library")),
+                    read ("Your own sounds: choose the instrument \"My Sounds\" on a track, then drag WAV files onto its panel. A one-shot (a clap, a shout of \"Hallelujah\") goes on one key; a note from an instrument is spread over the keyboard."),
+                    task ("\"Plugins\" finds the VST3 plugins on the computer (Kontakt, a synth, effects you bought). Press \"Scan for plugins\" once; they then appear in the instrument menu and in Effects.",
+                          "id:btn.plugins", {}, "Open Plugins.", panelOpen ("Plugins")),
+                    read ("Plugins run inside the app; a heavy one can make the sound crackle on a small laptop. If that happens, see lesson 14.2."),
+                } });
+
+                mod.lessons.push_back ({ "11.6", "Learn a song by ear: chords and stems",
+                    "To minister a song you heard, you need its chords, and often a version without the singer. The app finds both from the recording.", 5, "practice:studio",
+                {
+                    read ("Import the song onto a track: drag the MP3 from your folder onto a track, or right-click a track, \"Import audio file at the playhead...\". Put it at bar 1 and set the Tempo to the song's tempo."),
+                    read ("Right-click the recording, \"Find the chords (put them on the Chord Track)...\". Read the list: \"not sure\" means check that chord by ear. Then \"Put them on the Chord Track\". Rich gospel chords come out simplified: add the 7ths and 9ths yourself."),
+                    read ("Right-click the recording again, \"Split into stems (voice, drums, bass, other)...\". Four tracks appear: mute Voice to sing over it, or solo Bass to learn the bass line. It works without internet, so the parts are not perfectly clean."),
+                    read ("Use this to learn and to practise. A song by someone else is theirs: ask permission before you record and release your own version of it."),
+                } });
+
+                mod.lessons.push_back ({ "11.7", "Psalmist: songs from your phone",
+                    "Songs are often born on the phone in Psalmist. The Psalmist button brings them into the Studio, and sends your finished mix back.", 4, "practice:library",
+                {
+                    read ("In Psalmist on the phone: Backup, \"Save full backup\". Send the .zip to the laptop (WhatsApp, email, cable or Google Drive)."),
+                    task ("\"Psalmist\" (beside + New Song) has \"Import songs from Psalmist...\". Pick the file, tick the songs, Import. Words, key, tempo, scripture and story come across.",
+                          "id:btn.psalmist", "library", "Open the Psalmist menu (then close it, or import a backup if you have one).", [] (const Context&) { return true; }),
+                    read ("The first time you open an imported song in the Studio, the chords from the Chord Chart or Melody Writer go onto the Chord Track and the melody onto a \"Melody\" track. Phone recordings Windows cannot play are kept in the song's folder, under \"From Psalmist\"."),
+                    read ("\"Send ... to Psalmist\" makes a .zip in Documents\\Gospel Production Studio\\To Psalmist, with your mix if you like. On the phone: Backup, Restore, pick it, and choose \"Add what's missing\". Never \"Replace\": it would remove the phone's other songs."),
+                } });
+
+                m.push_back (std::move (mod));
+            }
+
+            //==================================================================
+            //  Module 12: Project - a worship ballad from idea to release
+            //==================================================================
+            {
+                Module mod { "12. Project: a worship ballad", "Make one complete song, start to finish, the way a producer does. Each lesson is one stage; do them in order, on the Practice Song.", {} };
+
+                mod.lessons.push_back ({ "12.1", "Plan: the song before the music",
+                    "Producers decide the key, tempo and shape before playing a note. It saves hours later.", 5, "practice:library",
+                {
+                    read ("The key is chosen for the singer, not the keyboard. Sing the highest note of the chorus comfortably and strongly: if it strains, move the key down. Most worship leaders sit well in C, D, Eb or G.", "id:song.key", "library"),
+                    task ("A worship ballad breathes slowly: 60 to 75 BPM. Set the Practice Song's tempo for a ballad.",
+                          "id:song.tempo", "library", "Set a tempo between 60 and 75.",
+                          [] (const Context& c) { auto* s = c.practiceSong(); return s != nullptr && s->tempo >= 60 && s->tempo <= 75; }),
+                    task ("The shape: Intro, Verse, Chorus, Verse, Chorus, Bridge, Chorus, Chorus, Ending. Add sections until the song has at least six (+ Add Section).",
+                          "+ Add Section", "library", "Give the song at least six sections.",
+                          [] (const Context& c) { auto* s = c.practiceSong(); return s != nullptr && s->sections.size() >= 6; }),
+                    read ("Write the scripture and where the song came from (Notes). When you minister it, or when a journalist asks, the story is the song's strength.", "id:song.title", "library"),
+                } });
+
+                mod.lessons.push_back ({ "12.2", "Foundation: chords and band",
+                    "The foundation is the chords and a band that serves the voice: soft in the verse, full in the chorus, carrying the bridge.", 6, "practice:studio",
+                {
+                    read ("Check the sections on the timeline match your plan (they came from the Song Library). The bridge is often 4 or 8 bars; drag a section's edge to change it.", "+ Section", "studio"),
+                    openedBy (task ("Write the chords for every section. A ballad loves slow changes (one chord a bar, two in the turnaround) and rich chords: maj7, add9, a sus4 resolving.",
+                          "id:chords.palette", "studio", "Have at least eight chords on the Chord Track.", [] (const Context& c) { return c.chordCount() >= 8; }), "id:chords.tab.palette"),
+                    task ("\"Band...\", Style \"Worship ballad\", players: Piano, Bass, Organ, Drums (soft). Leave \"The song grows\" on: the first verse stays sparse.",
+                          "Band...", "studio", "Make the band.", [] (const Context& c) { return c.hasBand(); }),
+                    task ("Listen to the whole song with your eyes closed. Does the chorus lift? Does the bridge go somewhere new? Change the chords, not the band, until it does.",
+                          "tip:Play / Pause", "studio", "Play the song.", [] (const Context& c) { return c.studio().isPlaying(); }),
+                } });
+
+                mod.lessons.push_back ({ "12.3", "Voices: lead and choir",
+                    "The voice is the message. Record the lead until it is honest, then build the choir around it.", 8, "practice:studio",
+                {
+                    read ("Record the lead vocal (lessons 5.1 and 5.2): three or four full takes, with the band quiet in your headphones and the click on. Sing to God, not to the microphone.", "tip:Record", "studio"),
+                    read ("Comp the best lines into one take (lesson 5.4). Punch in only the line that is still wrong (5.3). Tune gently (7.2): a little correction keeps it human."),
+                    task ("Make the choir: right-click the lead, \"Harmony and choir stacks...\" (lesson 6.1). For a ballad, alto and tenor in the chorus only keeps the verses intimate.",
+                          {}, "studio", "Have harmony parts in the song.", [] (const Context& c) { return c.hasHarmony(); }),
+                    read ("Real singers always beat generated voices: if you have a choir, record each part on its own track, two takes each, and pan the takes a little left and right."),
+                } });
+
+                mod.lessons.push_back ({ "12.4", "Finish: mix, master, release",
+                    "Finishing is a skill: knowing when it is good, and getting it to people.", 6, "practice:studio",
+                {
+                    read ("Mix in this order (module 13 has more): lead vocal first, then bass and kick, then piano and organ, then the choir under the lead. Put the vocal chain on the lead (8.2) and the choir in a bus (8.3).", "Mixer", "studio"),
+                    read ("Compare with a song you love (8.4), at the same volume. Fix the biggest difference first, usually too much low end or a buried voice."),
+                    task ("Master (9.1): Mastering on, then \"Set loudness for the whole song\".", {}, "studio", "Turn mastering on.", [] (const Context& c) { return c.masteringOn(); }),
+                    read ("Export a test MP3 (9.2) and listen on a phone and in a car. Change, then export again. When it sounds right everywhere, save a version called \"Final\" (10.1) and make the release package (9.3)."),
+                    read ("You have made a complete song, start to finish. The next module shows you the craft that makes the next one better."),
+                } });
+
+                m.push_back (std::move (mod));
+            }
+
+            //==================================================================
+            //  Module 13: The craft - arranging, mixing and working fast
+            //==================================================================
+            {
+                Module mod { "13. The craft", "Knowing the buttons is not the same as making it sound great. These lessons are about the decisions: arranging, mixing, loudness, and speed.", {} };
+
+                mod.lessons.push_back ({ "13.1", "Arranging: verses breathe, choruses lift",
+                    "An arrangement is a story told with instruments. If everything plays all the time, nothing stands out.", 5, "practice:studio",
+                {
+                    read ("Rule 1: every section adds or takes away something. Verse 1: piano and voice. Verse 2: add bass and soft drums. Chorus: organ and full drums. Bridge: change the drum pattern or drop the drums. Last chorus: everything, plus the choir."),
+                    read ("Rule 2: leave space for the voice. When the singer sings, the instruments stay low and simple; the runs and fills go in the gaps. \"Answer the singer\" in the band window does exactly this.", "Band...", "studio"),
+                    read ("Rule 3: change the energy before the listener expects it. A fill, a crash and one beat of silence before the chorus make it feel bigger than any amount of volume."),
+                    task ("Practise: mute one instrument in the first verse (or delete its clip there) and listen to the chorus arrive.",
+                          "M", "studio", "Mute a track and listen.", [] (const Context& c) { return c.anyTrackMuted(); }),
+                    read ("Remember to unmute it (M again), or move it into the arrangement with clips instead of mute."),
+                } });
+
+                mod.lessons.push_back ({ "13.2", "A praise song: energy and drive",
+                    "Praise is the other half of a gospel album: fast, joyful, made for dancing. It needs different decisions from a ballad.", 5, "practice:studio",
+                {
+                    task ("Praise lives at 100 to 130 BPM; makossa praise around 115. Set the Studio's tempo for praise.",
+                          "id:studio.tempo", "studio", "Set a tempo between 100 and 130.", [] (const Context& c) { const auto t = c.tempo(); return t >= 100 && t <= 130; }),
+                    read ("Short chord loops (two or four chords repeating) make people dance. Save the harmonic surprises for the bridge or a vamp."),
+                    task ("\"Band...\": Style Praise, Makossa or Highlife. Tick Guitar: in African praise, the guitar is the lead instrument.",
+                          "Band...", "studio", "Make the band in a praise style.", [] (const Context& c) { return c.hasBand(); }),
+                    read ("The vamp: at the end, loop the last chorus or a two-chord section (lesson 3.1) and let the lead call while the choir answers. Turn \"The song grows\" off in praise, so the band is full from the start."),
+                } });
+
+                mod.lessons.push_back ({ "13.3", "Mixing: the voice on top",
+                    "A good gospel mix has one rule above all: every word is heard, and the band is felt, not fought.", 6, "practice:studio",
+                {
+                    openedBy (read ("Start with every fader at the same place. Set the lead voice first, then bring each instrument up until you hear it, and stop. Mix at a low volume: if it works quiet, it works loud.", "+ Bus"), "Mixer"),
+                    read ("Cut, do not boost. If the voice is buried, the piano and organ are usually too strong between 300 and 2000 Hz: lower them there with their EQ rather than raising the voice."),
+                    read ("Bass and kick share the bottom. Duck the bass under the kick (lesson 8.3) and remove the low rumble from everything else (the vocal chain's EQ already does it for voices)."),
+                    read ("Reverb gives space, but too much puts the singer far away. Use the Reverb send rather than a reverb on each track, so everything is in the same room. Less on the lead, more on the choir."),
+                    read ("Take breaks. After an hour your ears lie. Listen the next morning, and on the phone and car before you call it finished."),
+                } });
+
+                mod.lessons.push_back ({ "13.4", "How loud? Mastering for streaming",
+                    "Louder is not better. Streaming services turn loud songs down, and an over-squeezed master sounds tired.", 4, "practice:studio",
+                {
+                    read ("Streaming (Spotify, YouTube, Boomplay, Audiomack) plays songs at about -14 LUFS. \"Set loudness for the whole song\" aims for this, with the peaks kept under -1 dB so phones do not distort."),
+                    openedBy (read ("Use \"Compare: hear before\" at the same loudness: the master should sound clearer and fuller, not just louder. If the drums lose their punch, it is too loud.", "Compare: hear before"), "Mixer|Mastering"),
+                    read ("For a CD or for playing in church from a laptop, a little louder (-10 to -9 LUFS) is fine. Export a separate WAV for that."),
+                } });
+
+                mod.lessons.push_back ({ "13.5", "Working fast",
+                    "When ideas come, the tool must not slow you down. These habits make you twice as quick.", 3, "practice:studio",
+                {
+                    read ("Keep your hands on the keyboard: Space play and stop, Home back to the start, R record, C click, L loop, S split, Delete removes the clip, Ctrl+Z undo. Ctrl and the mouse wheel zoom."),
+                    openedBy (task ("\"Fit\" shows the whole song on the screen. Use it often to see where you are.", "Fit", "studio", "Press Space to play, then Space again to stop.",
+                          [] (const Context& c) { return c.studio().isPlaying(); }), "Tracks"),
+                    read ("Save your favourite progressions (lesson 11.1) and build a template song: your usual tracks, vocal chains and buses. Before a new song, save a version of the template, then rename it."),
+                    read ("Work in passes: first all the chords, then all the band, then all the vocals. Jumping between jobs is slower than finishing one."),
+                } });
+
+                m.push_back (std::move (mod));
+            }
+
+            //==================================================================
+            //  Module 14: Fixing problems yourself
+            //==================================================================
+            {
+                Module mod { "14. Fixing problems yourself", "Every studio has problems. A master knows where to look. Here are the common ones and their fixes.", {} };
+
+                mod.lessons.push_back ({ "14.1", "No sound",
+                    "Silence has only a few causes. Check them in order and you will find it in a minute.", 4, {},
+                {
+                    task ("First: is the sound going to the right place? Engine & Devices, test tone. Hear it? The app is fine; the problem is in the song.",
+                          "id:tab.engine", {}, "Go to Engine & Devices.", onPage ("engine")),
+                    read ("No test tone? Open Audio Setup. The output must be the speakers or headphones you are using. With an interface, choose its ASIO driver; unplugging it while the app runs may need a restart of the app.", "id:btn.audioSetup"),
+                    read ("Only one track is silent? Check M (muted) and S (another track soloed silences the rest), the track's volume, and the master fader in the Mixer."),
+                    read ("Chords that do not play? The Chord Track has no sound of its own (lesson 11.1). A MIDI track with no clips plays nothing either; your keyboard plays only the armed track (R)."),
+                    read ("A note that will not stop? Press \"All Notes Off\" on Engine & Devices.", "All Notes Off", "engine"),
+                } });
+
+                mod.lessons.push_back ({ "14.2", "Crackles, clicks and delay",
+                    "Crackles mean the laptop cannot keep up; delay means it is working with too much in hand. One setting balances the two.", 4, {},
+                {
+                    task ("The buffer size in Audio Setup is the balance: small (128) is quick to respond but works the laptop hard; big (512, 1024) is safe but delayed.",
+                          "id:btn.audioSetup", {}, "Open Audio Setup and look at the buffer size.", panelOpen ("Audio & MIDI Setup")),
+                    read ("Crackles: make the buffer bigger, plug in the charger (laptops slow down on battery), close the browser and WhatsApp, and freeze heavy plugins by exporting that track and muting the original."),
+                    read ("Delay when you play the keyboard or hear yourself: a smaller buffer, and the ASIO driver of your interface. Recording with a big buffer is fine: the app moves the recording back by itself."),
+                    task ("If recordings still land late, \"Check recording delay...\" measures it with a cable from an output to an input and corrects it for good.",
+                          "Check recording delay...", "engine", "Open the recording delay check.", panelOpen ("Recording delay")),
+                } });
+
+                mod.lessons.push_back ({ "14.3", "Missing or simple sounds",
+                    "If an instrument sounds thin, or a drum does not sound, its sound pack is probably missing.", 3, {},
+                {
+                    task ("Open \"Sounds\": each pack shows whether it is downloaded. The piano, drums and bass packs make the biggest difference.",
+                          "id:btn.sounds", {}, "Open the Sound Library.", panelOpen ("Sound Library")),
+                    read ("Until a pack is downloaded the app always plays a built-in sound, so nothing is ever silent. If a pack was downloaded but sounds wrong, press its Remove, then download it again (a connection cut during the download can damage it)."),
+                    read ("Moved the songs to a new laptop? Download the sound packs there too: they are kept apart from the songs, in the app's own folder."),
+                } });
+
+                mod.lessons.push_back ({ "14.4", "Keeping the studio healthy",
+                    "Small habits keep years of songs safe and the app working well.", 3, {},
+                {
+                    read ("\"Updates\" checks for a new version of the app. Updates fix problems and add tools; your songs and sounds are kept.", "id:btn.updates"),
+                    read ("Every week, copy Documents\\Gospel Production Studio to a flash drive or Google Drive. Versions (lesson 10.1) protect against mistakes; only a copy protects against a stolen or broken laptop."),
+                    read ("Before a big change to a finished song, save a version with a name. Delete songs you will never use; keep everything else."),
+                    read ("You have finished the whole course. A master is not someone who knows every button, but someone who finishes songs. Make one song a month and you will grow with every one. God bless your ministry!"),
                 } });
 
                 m.push_back (std::move (mod));

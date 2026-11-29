@@ -8,6 +8,7 @@
 #include "MasterPlugin.h"
 #include "VocalTunePlugin.h"
 #include "SongSafety.h"
+#include "Automation.h"
 
 namespace Learn
 {
@@ -178,6 +179,29 @@ namespace Learn
         if (! practiceOpen()) return false;
         for (auto& v : SongSafety::list (studio().getSongFile()))
             if (v.kind == "named") return true;
+        return false;
+    }
+
+    double Context::tempo() const
+    {
+        if (auto* e = edit())
+            return e->tempoSequence.getTempoAt (te::TimePosition()).getBpm();
+        return 0.0;
+    }
+
+    bool Context::hasAutomationLane() const
+    {
+        if (auto* e = edit())
+            for (auto* t : te::getAudioTracks (*e))
+                if (Automation::isShown (*t)) return true;
+        return false;
+    }
+
+    bool Context::hasAutomation() const
+    {
+        if (auto* e = edit())
+            for (auto* t : te::getAudioTracks (*e))
+                if (Automation::countAutomated (*t) > 0) return true;
         return false;
     }
 
@@ -626,8 +650,29 @@ namespace Learn
 
             static juce::String firstSentence (const juce::String& s)
             {
-                const auto end = s.indexOfAnyOf (".:\n");
-                return end > 0 ? s.substring (0, end + 1).trim() : s;
+                // The first sentence: up to a full stop followed by a space, never inside "quotes",
+                // after "..." or after a step number such as "2."
+                int end = s.length(), colon = -1;
+                bool quoted = false;
+                for (int i = 0; i < s.length(); ++i)
+                {
+                    const auto ch = s[i];
+                    if (ch == '"') { quoted = ! quoted; continue; }
+                    if (ch == '\n') { end = i; break; }
+                    if (quoted) continue;
+                    if (ch == ':' && colon < 0) colon = i;
+                    if (ch == '.' && (i + 1 >= s.length() || s[i + 1] == ' ' || s[i + 1] == '\n'))
+                    {
+                        if (ch == '.' && i > 0 && s[i - 1] == '.') continue;                              // "Send ... to"
+                        if (ch == '.' && s.substring (0, i).trim().containsOnly ("0123456789")) continue; // "2. No test tone?"
+                        end = i + 1;
+                        break;
+                    }
+                }
+                auto line = s.substring (0, end).trim();
+                if (line.length() > 150)
+                    line = colon > 20 && colon < 150 ? s.substring (0, colon + 1).trim() : s.substring (0, 147).trimEnd() + "...";
+                return line;
             }
 
         private:
