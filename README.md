@@ -1,6 +1,6 @@
 # Gospel Production Studio
 
-**Current build: version 1.5.1.** Runs on Tracktion Engine. All 22 steps of the original plan are done; now working through the improvement plan (Steps 23 to 49) from the professional review.
+**Current build: version 1.10.0.** Runs on Tracktion Engine. All 22 steps of the original plan are done; now working through the improvement plan (Steps 23 to 49) from the professional review.
 
 Stage 0 set up the GitHub build and produced the first version of the studio: the **Studio Shell**. It opens with the professional interface, connects to your audio device, plays a test tone, and detects your keyboard (YPT-240), which you can then play.
 
@@ -70,11 +70,92 @@ Built along the way, outside the plan: the drum grid, My Sounds and loops that f
 
 ---
 
+## Key change test (1.10.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Make the band in a song with chords. Right-click the last Chorus in the Sections lane, "Key change from here", "Up a whole step" | A message names the new key, the bar and how many notes moved; a gold "Key" tag appears on the ruler at that section |
+| 2 | Look at the chords after the tag | Their names are in the new key (numbers unchanged) |
+| 3 | Play across the change | The music lifts a step; the drums carry on unchanged |
+| 4 | Put the playhead after the change | The chord palette says "Key of" the new key |
+| 5 | "Band...", "Make the band" again | The chorus is still in the new key |
+| 6 | Right-click the same section, "Key change from here", "Remove the key change here" (or Undo) | Back in the song's key; the notes move back |
+| 7 | Learn, lesson 11.14 | It explains the key change |
+
+---
+
+## Built-in bass test (1.9.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Click the instrument line under the Bass track's name, choose "Electric Bass (built-in)" | The track stays "Bass"; the window shows Preset, Tone, Pickup, Pluck, Slap, Mute, Sub, Amp drive, Punch, Ring length, Volume |
+| 2 | Play a low E softly, then hard | Soft: round and warm; hard: louder with a brighter attack |
+| 3 | Hold a low note | It rings for several seconds and fades; letting go stops it quickly |
+| 4 | Presets "Slap (praise break)", then "Muted Thump" | Slap: bright and clacky; Muted: short and thumpy |
+| 5 | Hold a note and move the pitch wheel up | The note slides up (up to two semitones) |
+| 6 | Play the same note fast, many times | No clicks between the notes |
+| 7 | "Band...", Bass row, Sound: Electric Bass (built-in), Make the band | The band's bass part plays on it |
+| 8 | Learn, lesson 11.13 | It explains the built-in bass |
+
+---
+
+## Gospel keys test (1.8.0): electric piano and organ
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Click the instrument line under a track's name, choose "Electric Piano (Rhodes)" | The track is called Electric Piano; the window shows Preset, Tone, Bell, Bark, Tremolo, Amp drive, Ring length, Volume |
+| 2 | Play middle C softly, then hard | Soft: round and bell-like; hard: louder with a growl (bark) |
+| 3 | Hold a low note | It rings for many seconds and fades slowly; high notes fade sooner |
+| 4 | Hold the sustain pedal, play and let go of a chord | It keeps ringing until the pedal is released |
+| 5 | Preset "Classic Suitcase" (tremolo on), headphones on | The sound moves between left and right |
+| 6 | "Band...", Piano row, Sound: Electric Piano (Rhodes), Make the band | The band's piano part plays on the electric piano |
+| 7 | Gospel Organ: drawbars 88 8000 000, Leslie Slow then Fast | Slow: gentle swirl; Fast: the horn speeds up in about a second, the drum more slowly |
+| 8 | Organ Drive at 1 on a big chord | A warm growl, not harsh fuzz |
+| 9 | Learn, lesson 11.12 | It explains the electric piano and the organ |
+
+---
+
+## FL Studio ideas test (1.7.0): piano roll helpers, patterns, slicer
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Open a MIDI clip in the piano roll, Edit > "Draw (B) makes" > "A chord of the key", click in the grid | Three notes of a chord of the key are drawn at once (on D in C major: D F A) |
+| 2 | Edit > "Draw (B) makes" > "The Chord Track's chord at that place", click | The Chord Track's chord at that bar is drawn |
+| 3 | Edit > "Stay in the key", Draw one note on a black key that is not in the key | It lands on the nearest note of the key |
+| 4 | Edit > "Show other tracks' notes faintly" | The other tracks' notes show faintly behind (untick to hide) |
+| 5 | Select a chord, Edit > Strum > "Down, quick" | The notes start one after another, low to high; the ends stay |
+| 6 | Select a held chord, Edit > Arpeggiate > "Up in 8ths" | The chord becomes notes one after another, low to high, in 8ths |
+| 7 | Right-click a drum or bass clip > Pattern > "Make it a pattern", then "Repeat it 4 times" | Four copies follow it, named "Pattern 1" |
+| 8 | Change a note in one copy | All copies change the same way |
+| 9 | Pattern > "Make this copy unique", change it | Only that copy changes |
+| 10 | Right-click an audio clip (a drum loop or a vocal) > "Slice it onto the keys" > "Where the hits are" | A new "Slices: ..." track; pressing Play sounds the same as before (the original is muted) |
+| 11 | Open the slices clip, move some notes | The pieces play in the new order; the keyboard plays the pieces (C3 and up) |
+| 12 | Learn, lessons 11.9 to 11.11 | They explain all of this |
+
+---
+
+## Band control test (1.6.0): keep, remove, replace
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | A song with chords and sections, "Band...", press "Just my chords", "Make the band" | No piano runs, bass walk-ups or drum fills; the band still plays the style |
+| 2 | Bass "Plays": Simple, Make the band | The bass plays the root on each chord change and the middle of the bar, nothing else |
+| 3 | Bass "Plays": Busy, Make the band | The bass bounces between root and octave, with pickups into each chord |
+| 4 | Piano "Sound": Upright Piano, Make the band | The Piano track shows Upright Piano; the notes are the same |
+| 5 | "Who plays where...", Verse 1, untick Drums and Organ, Make the band | No drums or organ in Verse 1; they come in at the chorus |
+| 6 | Open the band's bass clip, delete some notes, close it, "Make the band" again | The bass you edited is kept (the window says so); the other players are remade |
+| 7 | Right-click the bass clip, "Play it simpler" | Only the bass changes |
+| 8 | Right-click the organ clip, "Remove this player" | The organ is gone; Ctrl+Z brings it back |
+| 9 | Close the song, open it again, "Band..." | Your choices (style, Plays, Sound, Who plays where) are still there |
+| 10 | Learn, lesson 11.7 | "Shape the band" walks through all of this |
+
+---
+
 ## Learn (Part 3) test (1.5.0): mastery
 
 | # | Test | Pass when |
 |---|------|-----------|
-| 1 | Click Learn | 14 modules and 54 lessons; modules 11 to 14 (More tools, Project: a worship ballad, The craft, Fixing problems yourself) are at the end |
+| 1 | Click Learn | 14 modules and 61 lessons; modules 11 to 14 (More tools, Project: a worship ballad, The craft, Fixing problems yourself) are at the end |
 | 2 | Lesson 11.1 | Step 1 explains that the Chord Track makes no sound by itself; "Insert at playhead" and "Chords to notes..." tick their tasks; Play now sounds |
 | 3 | Lesson 11.2, step 3 (drum grid open), choose Makossa | The task ticks |
 | 4 | Lesson 11.4: press A on a track, then click on its line | Both tasks tick |
@@ -82,7 +163,7 @@ Built along the way, outside the plan: the drum grid, My Sounds and loops that f
 | 6 | Lesson 13.2: set the Studio tempo to 115 | The task ticks |
 | 7 | Lesson 14.2, step 4, "Show me" | Engine & Devices opens and "Check recording delay..." glows |
 | 8 | The lesson list on the right | Each step shows a whole first sentence (no lone "Remember:" or "2.") |
-| 9 | Learn, "Print the handbook" | All 54 lessons are in it |
+| 9 | Learn, "Print the handbook" | All 61 lessons are in it |
 
 ---
 
