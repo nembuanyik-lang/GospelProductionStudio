@@ -76,9 +76,13 @@ OrganPlugin::OrganPlugin (te::PluginCreationInfo info)
     volumeDb.referTo (state, "volumeDb", um, 0.0f);
     presetName.referTo (state, "preset", um, "Gospel Full");
 
+    // A real tonewheel is not a perfect sine: a trace of its 2nd and 3rd harmonics gives the warmth
     sine.resize (sineSize + 1);
     for (int i = 0; i <= sineSize; ++i)
-        sine[(size_t) i] = (float) std::sin (2.0 * juce::MathConstants<double>::pi * i / sineSize);
+    {
+        const auto x = 2.0 * juce::MathConstants<double>::pi * i / sineSize;
+        sine[(size_t) i] = (float) ((std::sin (x) + 0.018 * std::sin (2.0 * x) + 0.012 * std::sin (3.0 * x)) / 1.02);
+    }
 
     for (auto& g : barGain) g = 0.0f;
     refreshSettings();
@@ -241,6 +245,8 @@ void OrganPlugin::applyToBuffer (const te::PluginRenderContext& fc)
                     while (w > highestWheel) w -= 12;
                     while (w < lowestWheel)  w += 12;
                     slot->wheels[d] = w;
+                    // The nine contacts under a key close one after another within a few milliseconds
+                    slot->contact[d] = (int) (noise.nextFloat() * 0.0025f * (float) sampleRate);
                 }
             }
             else if (m.isNoteOff())
@@ -332,6 +338,12 @@ void OrganPlugin::renderBlock (float* outL, float* outR, int num)
             float v = 0.0f;
             for (int d = 0; d < 9; ++d)
             {
+                if (k.contact[d] > 0)
+                {
+                    // Not yet touching; as it closes it clicks a little
+                    if (--k.contact[d] == 0 && k.down && gains[d] > 0.0f) k.clickEnv = juce::jmax (k.clickEnv, 0.35f);
+                    continue;
+                }
                 if (gains[d] <= 0.0f) continue;
                 const auto ph = phase[(size_t) k.wheels[d]] * sineSize;
                 const auto idx = (int) ph;
@@ -388,7 +400,11 @@ void OrganPlugin::renderBlock (float* outL, float* outR, int num)
         // Overdrive (the tube preamp): gentle at low settings, growl on full chords when turned up
         s *= preampLevel;
         if (drv > 0.001f)
-            s = std::tanh (s * driveGain) * driveNorm;
+        {
+            // A tube bends one side of the wave sooner than the other: warmer, rounder growl
+            constexpr float tubeBias = 0.12f;
+            s = (std::tanh ((s + tubeBias) * driveGain) - std::tanh (tubeBias * driveGain)) * driveNorm;
+        }
         s *= outputLevel;
 
         // Leslie
@@ -416,11 +432,13 @@ void OrganPlugin::renderBlock (float* outL, float* outR, int num)
             const auto hA = (float) (hornAngle * twoPi), dA = (float) (drumAngle * twoPi);
             const auto hornDepth = 0.0007f * sr, drumDepth = 0.0003f * sr;
 
-            // Two microphones, left and right of the cabinet
-            const auto hornL = readDelay (hornBuffer, rotorWrite, 3.0f + hornDepth * (1.0f + std::sin (hA)))
-                                 * (0.62f + 0.38f * std::cos (hA));
-            const auto hornR = readDelay (hornBuffer, rotorWrite, 3.0f + hornDepth * (1.0f - std::sin (hA)))
-                                 * (0.62f - 0.38f * std::cos (hA));
+            // Two microphones, left and right of the cabinet. The horn is brighter when it points at a microphone
+            const auto facingL = 0.5f + 0.5f * std::cos (hA), facingR = 1.0f - facingL;
+            const auto toneCoef = [sr] (float facing) { return juce::jmin (1.0f, juce::MathConstants<float>::twoPi * (2500.0f + 10000.0f * facing) / sr); };
+            hornToneL += toneCoef (facingL) * (readDelay (hornBuffer, rotorWrite, 3.0f + hornDepth * (1.0f + std::sin (hA))) - hornToneL);
+            hornToneR += toneCoef (facingR) * (readDelay (hornBuffer, rotorWrite, 3.0f + hornDepth * (1.0f - std::sin (hA))) - hornToneR);
+            const auto hornL = hornToneL * (0.62f + 0.38f * std::cos (hA));
+            const auto hornR = hornToneR * (0.62f - 0.38f * std::cos (hA));
             const auto drumL = readDelay (drumBuffer, rotorWrite, 3.0f + drumDepth * (1.0f + std::sin (dA)))
                                  * (0.78f + 0.22f * std::cos (dA));
             const auto drumR = readDelay (drumBuffer, rotorWrite, 3.0f + drumDepth * (1.0f - std::sin (dA)))

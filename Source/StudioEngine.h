@@ -4,6 +4,7 @@
 #include "MemoRecorder.h"
 #include "Song.h"
 #include "PluginHost.h"
+#include "Patterns.h"
 
 namespace te = tracktion;
 
@@ -200,6 +201,7 @@ private:
 
     te::Engine engine { "GospelProductionStudio", PluginHost::createUIBehaviour(), nullptr };
     std::unique_ptr<te::Edit> edit;
+    std::unique_ptr<Patterns::Sync> patternSync;      // keeps pattern copies the same (1.7)
     juce::String openSongId;
     juce::File scratchFile;
 

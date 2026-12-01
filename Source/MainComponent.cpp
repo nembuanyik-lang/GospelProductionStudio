@@ -164,7 +164,7 @@ void MainComponent::offerRecovery (const SongSafety::Session::Previous& p)
     if (song == nullptr)
     {
         message << "No song was open, so nothing was lost.";
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Welcome back", message, "OK");
+        Dialogs::message (nullptr, "Welcome back", message, juce::MessageBoxIconType::InfoIcon);
         return;
     }
     message << "Your song \"" << song->title << "\" was saved automatically every few seconds, so at most the last few seconds of work are missing.";
@@ -188,10 +188,9 @@ void MainComponent::offerRecovery (const SongSafety::Session::Previous& p)
             safe->libraryPage.onOpenInStudio (id);
             const auto n = safe->studioPage.rescueRecordings (p);
             if (n > 0)
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Recording rescued",
+                Dialogs::message (nullptr, "Recording rescued",
                     juce::String (n) + (n == 1 ? " recording was" : " recordings were")
-                        + " put on a new track called \"Rescued recording\" at the place where recording started. Listen to it, then move or tidy it as you like.",
-                    "OK");
+                        + " put on a new track called \"Rescued recording\" at the place where recording started. Listen to it, then move or tidy it as you like.", juce::MessageBoxIconType::InfoIcon);
         });
 }
 

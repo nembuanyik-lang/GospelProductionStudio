@@ -76,6 +76,7 @@ private:
         float percEnv = 0.0f;
         float clickEnv = 0.0f;
         int wheels[9] {};
+        int contact[9] {};              // samples until each drawbar's contact closes (they never close at once)
     };
 
     double sampleRate = 44100.0;
@@ -91,6 +92,8 @@ private:
     std::vector<float> vibBuffer;
     int vibWrite = 0;
     double vibPhase = 0.0;
+
+    float hornToneL = 0.0f, hornToneR = 0.0f;       // the horn is duller when it faces away from a microphone
 
     // Leslie
     struct Biquad { float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;

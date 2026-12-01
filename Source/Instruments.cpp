@@ -8,10 +8,12 @@ namespace Instruments
             { "grand",      "Grand Piano",             "Pianos",  Kind::sampler,    "piano-grand",      "" },
             { "grandFull",  "Grand Piano (full detail)", "Pianos", Kind::sampler,   "piano-grand-full", "" },
             { "upright",    "Upright Piano",           "Pianos",  Kind::sampler,    "piano-upright",    "" },
+            { "rhodes",     "Electric Piano (Rhodes)", "Pianos",  Kind::rhodes,     "",                 "" },
             { "organ",      "Gospel Organ",            "Organ",   Kind::organ,      "",                 "" },
             // Step 30: recorded guitars from the sound packs; the built-in guitar plays until they are downloaded
             { "guitar",     "Clean Electric Guitar",   "Guitar",  Kind::sampler,    "guitar-electric",  "Clean.sfz" },
             { "guitarNylon", "Nylon Guitar",           "Guitar",  Kind::sampler,    "guitar-nylon",     "Nylon.sfz" },
+            { "bassGospel", "Electric Bass (built-in)", "Bass",    Kind::bass,       "",                 "" },
             { "bassFinger", "Electric Bass (finger)",  "Bass",    Kind::sampler,    "bass-electric",    "Finger.sfz" },
             { "bassPick",   "Electric Bass (pick)",    "Bass",    Kind::sampler,    "bass-electric",    "Pick.sfz" },
             { "drums",      "Drum Kit",                "Drums",   Kind::sampler,    "drums-acoustic",   "" },

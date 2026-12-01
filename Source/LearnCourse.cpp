@@ -533,7 +533,7 @@ namespace Learn
             //  Part 3, Module 11: More tools
             //==================================================================
             {
-                Module mod { "11. More tools", "The tools a master uses every day: progressions, African grooves, a real drummer's feel, automation, your own sounds, learning songs by ear, and Psalmist.", {} };
+                Module mod { "11. More tools", "The tools a master uses every day: progressions, African grooves, a real drummer's feel, automation, your own sounds, learning songs by ear, shaping the band, Psalmist, and three tools from FL Studio: piano roll helpers, patterns and the slicer, the gospel keys: electric piano and organ, the built-in bass, and the key change.", {} };
 
                 mod.lessons.push_back ({ "11.1", "Progressions and Chords to notes",
                     "Chords on the Chord Track are the song's plan: they make no sound by themselves. Here you write a progression and make the keys and bass play it.", 5, "practice:studio",
@@ -607,7 +607,23 @@ namespace Learn
                     read ("Use this to learn and to practise. A song by someone else is theirs: ask permission before you record and release your own version of it."),
                 } });
 
-                mod.lessons.push_back ({ "11.7", "Psalmist: songs from your phone",
+                mod.lessons.push_back ({ "11.7", "Shape the band: keep, remove, replace",
+                    "The band is your session musicians. You decide how much each one plays, with what sound, and where they rest.", 6, "practice:studio",
+                {
+                    task ("Open \"Band...\". Each player has its own row: the track it plays on, how much it plays, and its sound.",
+                          "Band...", "studio", "Open the band window.", showing ("Just my chords")),
+                    openedBy (read ("\"Plays\": Simple holds your chords (no runs or fills), Normal is the style as it is, Busy adds notes (bass octaves, piano and guitar on every eighth, more hi-hat). For example: simple piano under a busy bass.",
+                          "id:band.level.0", "studio"), "Band..."),
+                    openedBy (read ("\"Sound\" changes the instrument but keeps the notes: Grand or Upright piano, finger or pick bass, electric or nylon guitar. \"Just my chords\" switches off every run, fill and answer in one click.",
+                          "Just my chords", "studio"), "Band..."),
+                    openedBy (read ("\"Who plays where...\" chooses the players for each section. Example: Verse 1 with only piano and bass, the drums coming in at the chorus. A gentle start makes the chorus feel big.",
+                          "id:band.where", "studio"), "Band..."),
+                    openedBy (task ("Leave \"Keep the band parts I have edited\" on: a part you changed by hand is never replaced. Choose your settings and press \"Make the band\".",
+                          "Make the band", "studio", "Make the band.", [] (const Context& c) { return c.hasBand(); }), "Band..."),
+                    read ("Right-click any band clip for quick changes to that one player: play it simpler, normally or busier, change its sound, play it again, or remove it. The other players are not touched."),
+                } });
+
+                mod.lessons.push_back ({ "11.8", "Psalmist: songs from your phone",
                     "Songs are often born on the phone in Psalmist. The Psalmist button brings them into the Studio, and sends your finished mix back.", 4, "practice:library",
                 {
                     read ("In Psalmist on the phone: Backup, \"Save full backup\". Send the .zip to the laptop (WhatsApp, email, cable or Google Drive)."),
@@ -615,6 +631,64 @@ namespace Learn
                           "id:btn.psalmist", "library", "Open the Psalmist menu (then close it, or import a backup if you have one).", [] (const Context&) { return true; }),
                     read ("The first time you open an imported song in the Studio, the chords from the Chord Chart or Melody Writer go onto the Chord Track and the melody onto a \"Melody\" track. Phone recordings Windows cannot play are kept in the song's folder, under \"From Psalmist\"."),
                     read ("\"Send ... to Psalmist\" makes a .zip in Documents\\Gospel Production Studio\\To Psalmist, with your mix if you like. On the phone: Backup, Restore, pick it, and choose \"Add what's missing\". Never \"Replace\": it would remove the phone's other songs."),
+                } });
+
+                mod.lessons.push_back ({ "11.9", "Piano roll helpers: chords, strum, arpeggio",
+                    "Tools from FL Studio's piano roll: draw a whole chord with one click, never hit a wrong note, strum like a guitarist, and turn chords into arpeggios.", 5, "practice:studio",
+                {
+                    read ("Open a MIDI clip in the piano roll (double-click it). Its \"Edit\" menu now starts with \"Chords and arpeggios\".", "Edit", "studio"),
+                    read ("\"Draw (B) makes\": one note, a chord of the key (3 notes), a 7th chord of the key (4 notes), or the Chord Track's chord at that place. Choose one, then each click of the Draw tool puts down the whole chord.", "Edit", "studio"),
+                    read ("\"Stay in the key\": a note you draw always lands on a note of the song's key. \"Show other tracks' notes faintly\" shows the piano, bass and the rest behind your notes, so your part fits with them."),
+                    read ("Select a chord (or nothing, for every chord in the clip), then \"Strum\": down or up, quick like a guitar or slow like a harp. The notes start one after another."),
+                    read ("\"Arpeggiate\" plays each chord one note at a time: up, down, or up and down, in 8ths, 16ths or triplets. A gentle 8th-note arpeggio on a held chord is a classic worship piano intro."),
+                } });
+
+                mod.lessons.push_back ({ "11.10", "Patterns: make it once, use it everywhere",
+                    "A groove or a riff often repeats through the song. A pattern keeps all its copies the same, so one change fixes them all.", 4, "practice:studio",
+                {
+                    read ("Right-click a MIDI clip (a drum groove, a bass riff), then \"Pattern\", \"Make it a pattern\". Its name becomes \"Pattern 1\"."),
+                    read ("\"Repeat it\" 2, 4 or 8 times, or to the end of the song: the copies are placed one after another. Duplicating a pattern (Ctrl+D) also makes a linked copy."),
+                    read ("Now open any copy and change a note: every copy changes the same way. That is the strength of patterns: fix the groove once."),
+                    read ("One copy should be different (a fill in the last bar)? Right-click it, \"Pattern\", \"Make this copy unique\". It is then on its own."),
+                } });
+
+                mod.lessons.push_back ({ "11.11", "The slicer: chop a recording onto the keys",
+                    "From FL Studio's Slicex: a drum loop, a choir \"Amen\", a shout or a vocal phrase cut into pieces that you play from the keyboard.", 4, "practice:studio",
+                {
+                    read ("Right-click an audio clip (a recording or an imported loop), then \"Slice it onto the keys\": where the hits are (drums, claps, words), every beat, every half beat, or every bar."),
+                    read ("A new track \"Slices: ...\" appears. Each piece is on its own key from C3 up, played by My Sounds. Its clip plays the pieces in order, so at first it sounds the same as the recording, which is muted."),
+                    read ("Open the slices clip in the piano roll and move the notes: repeat the \"Amen\", swap two drum hits, make a stutter. Or play the pieces live from your keyboard (arm the track with R)."),
+                    read ("Slicing works on a recording at its own speed. If a loop follows the song's tempo, right-click it, Loop, and stop that first."),
+                } });
+
+                mod.lessons.push_back ({ "11.12", "The gospel keys: electric piano and organ",
+                    "The Rhodes and the organ are the heart of gospel. Both are built into the app, made from the way the real instruments work, so they need no download.", 5, "practice:studio",
+                {
+                    read ("Click the instrument line under a track's name (for example under Piano) and choose \"Electric Piano (Rhodes)\". Play softly: round and bell-like. Play hard: it growls (the bark)."),
+                    read ("Presets: Classic Suitcase, Gospel Ballad, Neo-Soul, Bright Bark, Worship Shimmer, Mellow, Old-School Funk. Then shape it: Tone, Bell (the ding), Bark, Tremolo speed and depth (the sound moving left and right), Amp drive and Ring length. The sustain pedal works."),
+                    read ("The band can use it too: \"Band...\", Piano row, Sound: \"Electric Piano (Rhodes)\". A Rhodes under a worship ballad or neo-soul praise is a classic sound.", "Band...", "studio"),
+                    read ("The Gospel Organ has nine drawbars: pull them out (drag down) to add each sound. \"88 8000 000\" is the classic gospel registration; all out is the praise-break shout. Percussion adds the ping on the first note of a phrase."),
+                    read ("Leslie: Slow for ballads and worship, Fast for the shout and the climax. Switch from slow to fast just before a big moment: the horn speeds up in a second, the drum takes a few seconds. Your keyboard's mod wheel switches it too. Drive adds the growl of the tube amplifier."),
+                } });
+
+                mod.lessons.push_back ({ "11.13", "The built-in bass",
+                    "The bass holds the song together. The app's own Electric Bass is built from the way a real string vibrates, so it needs no download and answers to how you play.", 5, "practice:studio",
+                {
+                    read ("Click the instrument line under the Bass track's name and choose \"Electric Bass (built-in)\". Play softly: round and warm. Play hard: louder, with a brighter attack."),
+                    read ("Presets: Gospel Finger, Old-School (flatwound), Bridge Growl, Pick, Slap (praise break), Muted Thump, Modern Gospel Sub, and Makossa / Highlife for our own grooves."),
+                    read ("Shape it: Pickup (neck is deep and round, bridge is tight), Pluck (fingers or a pick), Slap, Mute (a palm on the strings for short thumpy notes), Sub (extra low end: check it on headphones), Amp drive, Punch (keeps every note even) and Ring length."),
+                    read ("Slides: move your keyboard's pitch wheel while a note is held; the note bends up to two semitones, like a bassist sliding into a note."),
+                    read ("The band uses it whenever the finger bass pack is not downloaded. To choose it yourself: \"Band...\", Bass row, Sound: \"Electric Bass (built-in)\".", "Band...", "studio"),
+                } });
+
+                mod.lessons.push_back ({ "11.14", "Key change: lift the last chorus",
+                    "Moving the last chorus up a step is one of the strongest moments in gospel: the same song, suddenly brighter and higher. The app does it in two clicks.", 5, "practice:studio",
+                {
+                    read ("Right-click the section where the new key starts (in the Sections lane, for example the last Chorus), then \"Key change from here\". Choose \"Up a half step\" or \"Up a whole step\": the menu shows which key you will be in."),
+                    read ("From there the chords keep their numbers (1, 4, 5...) and sound in the new key. A gold \"Key\" tag on the ruler shows where the key changes, and the chord palette follows the key under the playhead."),
+                    read ("Your piano, bass, organ and guitar notes after that point move to the new key by themselves; drums stay as they are. \"Make the band\" again also plays each part of the song in its own key."),
+                    read ("Recordings (voices, guitar) cannot change key: record them after setting the key change, or sing those lines again. Plan the key change before you record."),
+                    read ("A good lift: the bar before the change, put the 5 chord of the NEW key (a chord's right-click menu has \"Key change from here\" too). To undo, right-click there again and \"Remove the key change here\", or press Undo."),
                 } });
 
                 m.push_back (std::move (mod));

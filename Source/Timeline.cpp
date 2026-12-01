@@ -11,12 +11,18 @@
 #include "Timing.h"
 #include "Harmony.h"
 #include "Backing.h"
+#include "Patterns.h"
+#include "Slicer.h"
 #include "ChordDetect.h"
 #include "Stems.h"
 #include "MySounds.h"
 #include "SamplerPlugin.h"
 #include "Timeline.h"
 #include "Dialogs.h"
+#include "KeyChanges.h"
+
+static void addKeyChangeMenu (juce::PopupMenu&, TimelineView&, double beat, int firstId);
+static bool handleKeyChangeMenu (int result, int firstId, TimelineView&, double beat);
 
 namespace
 {
@@ -494,6 +500,10 @@ void TimelineView::openBand()
             if (view == nullptr) return;
             view->refreshAll();
             if (view->onTracksChanged) view->onTracksChanged();
+        },
+        [view] (te::AudioTrack& track, const juce::String& instrumentId)
+        {
+            if (view != nullptr) view->getEngine().setInstrument (track, instrumentId);
         });
     juce::CallOutBox::launchAsynchronously (std::move (content), bandButton.getScreenBounds(), nullptr);
 }
@@ -809,6 +819,23 @@ void TimelineRuler::paint (juce::Graphics& g)
                 g.drawVerticalLine ((int) bx, getHeight() * 0.62f, (float) getHeight());
             }
         }
+    }
+
+    // Key changes: a tag with the new key
+    for (const auto& kc : KeyChanges::get (*ed))
+    {
+        const auto x = owner.beatToX (kc.beat);
+        if (x < -80.0f || x > getWidth()) continue;
+        const auto k = KeyChanges::shifted (owner.currentKey(), kc.shift);
+        const auto label = "Key " + Theory::noteName (k.tonic, k.flats) + (k.minor ? "m" : "");
+        g.setFont (studioFont (11.0f, true));
+        const auto w = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), label) + 10.0f;
+        const auto tag = juce::Rectangle<float> (x + 2.0f, 2.0f, w, getHeight() * 0.5f - 2.0f);
+        g.setColour (gold);
+        g.fillRoundedRectangle (tag, 3.0f);
+        g.fillRect (x - 1.0f, 0.0f, 2.0f, (float) getHeight());
+        g.setColour (juce::Colour (0xff15161b));
+        g.drawText (label, tag, juce::Justification::centred);
     }
 
     // Playhead
@@ -1523,7 +1550,7 @@ void TrackHeader::showMenu()
             ed->getTransport().stop (false, true);
             const auto r = t->setFrozen (result == 470, te::Track::individualFreeze);
             if (r.failed())
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Freeze", r.getErrorMessage());
+                Dialogs::message (nullptr, "Freeze", r.getErrorMessage(), juce::MessageBoxIconType::WarningIcon);
             view.refreshAll();
         }
         else if (result >= 6000 && result < 6100)
@@ -1970,7 +1997,7 @@ void TimelineLanes::mouseDown (const juce::MouseEvent& e)
         }
 
         if (! e.mods.isShiftDown())
-            owner.auditionChord (ev.chord);
+            owner.auditionChord (ev.chord, false, ev.start);
 
         const auto r = chordBounds (ev);
         drag = (e.x - r.getX() < 7 && r.getWidth() > 20) ? Drag::trimStart
@@ -2172,7 +2199,7 @@ void TimelineLanes::mouseDoubleClick (const juce::MouseEvent& e)
         const auto events = ChordTrack::getEvents (*owner.getEdit());
         const auto index = chordAt (e.getPosition(), events);
         if (index >= 0)
-            owner.auditionChord (events[(size_t) index].chord, true);
+            owner.auditionChord (events[(size_t) index].chord, true, events[(size_t) index].start);
         else
             showChordQuickMenu (owner.snap (owner.xToBeat ((float) e.x)));
         return;
@@ -2232,9 +2259,12 @@ void TimelineLanes::mouseWheelMove (const juce::MouseEvent& e, const juce::Mouse
 void TimelineLanes::showClipMenu (te::Clip& clip)
 {
     juce::PopupMenu menu, takes;
+    if (dynamic_cast<te::MidiClip*> (&clip) != nullptr && Backing::isBandClip (clip))
+        Backing::addClipMenu (menu, clip, 900);
     if (dynamic_cast<te::MidiClip*> (&clip) != nullptr)
     {
         menu.addItem (6, "Open in piano roll");
+        Patterns::addClipMenu (menu, clip, 960);
         menu.addItem (26, "Find the chords (put them on the Chord Track)...");
         menu.addSeparator();
     }
@@ -2300,6 +2330,7 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
                           tr == nullptr || ! Harmony::isHarmonyTrack (*tr));
             menu.addItem (25, juce::String ("Harmony and choir stacks...") + (made > 0 ? "   [" + juce::String (made) + " parts]" : juce::String()),
                           tr == nullptr || ! Harmony::isHarmonyTrack (*tr));
+            Slicer::addClipMenu (menu, 970);
         }
         if (Comp::recordedTakes (*wc).size() > 1)
             menu.addItem (23, "Comp takes (choose the best of each part)...");
@@ -2316,20 +2347,61 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
     menu.addItem (1, "Rename...");
     menu.addItem (2, "Duplicate", true, false);
     menu.addItem (3, "Copy");
+    const auto clipBeat = owner.timeToBeat (clip.getPosition().getStart());
     if (isArranger (clip.getTrack()))
+    {
         addColourMenu (menu, 100);
+        menu.addSeparator();
+        addKeyChangeMenu (menu, owner, clipBeat, 980);
+    }
     menu.addSeparator();
     menu.addItem (4, "Delete");
 
     juce::Component::SafePointer<TimelineView> safe (&owner);
     te::Clip::Ptr clipPtr (&clip);
 
-    menu.showMenuAsync (juce::PopupMenu::Options(), [safe, clipPtr] (int result)
+    menu.showMenuAsync (juce::PopupMenu::Options(), [safe, clipPtr, clipBeat] (int result)
     {
         if (safe == nullptr || result == 0)
             return;
+        if (isArranger (clipPtr->getTrack()) && handleKeyChangeMenu (result, 980, *safe, clipBeat))
+            return;
 
         safe->selectClip (clipPtr.get());
+
+        if (result >= 970 && result < 980)
+        {
+            if (auto* wc = dynamic_cast<te::WaveAudioClip*> (clipPtr.get()))
+            {
+                const auto report = Slicer::handleClipMenu (result, 970, safe->getEngine(), *wc);
+                safe->refreshAll();
+                if (safe->onTracksChanged) safe->onTracksChanged();
+                if (report.isNotEmpty())
+                    Dialogs::message (safe.getComponent(), "Slicer", report, juce::MessageBoxIconType::NoIcon);
+            }
+            return;
+        }
+
+        if (result >= 960 && result < 970)
+        {
+            const auto report = Patterns::handleClipMenu (result, 960, *clipPtr);
+            safe->refreshAll();
+            if (report.isNotEmpty())
+                Dialogs::message (safe.getComponent(), "Pattern", report, juce::MessageBoxIconType::NoIcon);
+            return;
+        }
+
+        if (result >= 900 && result < 960)
+        {
+            juce::Component::SafePointer<TimelineView> view (safe.getComponent());
+            const auto report = Backing::handleClipMenu (result, 900, *clipPtr, safe->currentKey(), safe->getBeatsPerBar(),
+                [view] (te::AudioTrack& track, const juce::String& id) { if (view != nullptr) view->getEngine().setInstrument (track, id); });
+            safe->refreshAll();
+            if (safe->onTracksChanged) safe->onTracksChanged();
+            if (report.isNotEmpty())
+                Dialogs::message (safe.getComponent(), "Band", report);
+            return;
+        }
 
         if (result == 1)
         {
@@ -2381,8 +2453,9 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
                 if (view->onChordsChanged) view->onChordsChanged();
             };
             std::unique_ptr<juce::Component> content;
+            const auto clipStart = safe->timeToBeat (clipPtr->getPosition().getStart());
             if (result == 26)
-                content = ChordDetect::createPanel (*clipPtr, [view] { return view != nullptr ? view->currentKey() : Theory::Key(); },
+                content = ChordDetect::createPanel (*clipPtr, [view, clipStart] { return view != nullptr ? view->keyAt (clipStart) : Theory::Key(); },
                                                     [view] { return view != nullptr ? view->getBeatsPerBar() : 4.0; }, refresh);
             else if (auto* wc = dynamic_cast<te::WaveAudioClip*> (clipPtr.get()))
                 content = Stems::createPanel (*wc, refresh);
@@ -2394,7 +2467,8 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
             if (auto* wc = dynamic_cast<te::WaveAudioClip*> (clipPtr.get()))
             {
                 juce::Component::SafePointer<TimelineView> view (safe.getComponent());
-                auto content = Harmony::createPanel (*wc, [view] { return view != nullptr ? view->currentKey() : Theory::Key(); },
+                const auto clipStart = safe->timeToBeat (clipPtr->getPosition().getStart());
+                auto content = Harmony::createPanel (*wc, [view, clipStart] { return view != nullptr ? view->keyAt (clipStart) : Theory::Key(); },
                                                      [view]
                                                      {
                                                          if (view == nullptr) return;
@@ -2572,11 +2646,20 @@ void TimelineLanes::paintChords (juce::Graphics& g)
     if (ed == nullptr)
         return;
 
-    const auto key = owner.currentKey();
     const auto events = ChordTrack::getEvents (*ed);
+
+    // Key changes: a gold line where the key changes
+    for (const auto& kc : KeyChanges::get (*ed))
+    {
+        const auto x = owner.beatToX (kc.beat);
+        const auto y = owner.getLaneY (owner.chordLane) - owner.scrollY;
+        g.setColour (StudioColours::gold);
+        g.fillRect (x - 1.0f, (float) y, 2.0f, (float) owner.chordLaneHeight);
+    }
 
     for (const auto& e : events)
     {
+        const auto key = owner.keyAt (e.start);
         const auto r = chordBounds (e);
         if (r.getRight() < 0 || r.getX() > getWidth())
             continue;
@@ -2612,7 +2695,7 @@ void TimelineLanes::paintChords (juce::Graphics& g)
 
 void TimelineLanes::showChordQuickMenu (double beat)
 {
-    const auto key = owner.currentKey();
+    const auto key = owner.keyAt (beat);
     const auto groups = Theory::paletteFor (key);
 
     juce::PopupMenu menu;
@@ -2648,7 +2731,7 @@ void TimelineLanes::showChordQuickMenu (double beat)
         ChordTrack::clearRange (*safe->getEdit(), beat, beat + bpb);
         auto node = ChordTrack::add (*safe->getEdit(), chord, beat, bpb);
         safe->selectChord (node, false);
-        safe->auditionChord (chord);
+        safe->auditionChord (chord, false, beat);
         if (safe->onChordsChanged) safe->onChordsChanged();
         safe->refreshAll();
     });
@@ -2656,7 +2739,7 @@ void TimelineLanes::showChordQuickMenu (double beat)
 
 void TimelineLanes::showChordMenu (const ChordTrack::Event& ev)
 {
-    const auto key = owner.currentKey();
+    const auto key = owner.keyAt (ev.start);
     juce::PopupMenu menu, qualities, basses;
 
     juce::String lastGroup;
@@ -2694,19 +2777,24 @@ void TimelineLanes::showChordMenu (const ChordTrack::Event& ev)
     menu.addItem (3, "Reharmonise selection: Advanced gospel");
     menu.addItem (4, "Save selection to My Progressions...");
     menu.addSeparator();
+    addKeyChangeMenu (menu, owner, ev.start, 400);
+    menu.addSeparator();
     menu.addItem (5, "Delete");
 
     juce::Component::SafePointer<TimelineView> safe (&owner);
     const auto node = ev.node;
     const auto chord = ev.chord;
+    const auto at = ev.start;
 
-    menu.showMenuAsync (juce::PopupMenu::Options(), [safe, node, chord] (int result)
+    menu.showMenuAsync (juce::PopupMenu::Options(), [safe, node, chord, at] (int result)
     {
         if (safe == nullptr || result == 0 || safe->getEdit() == nullptr)
             return;
+        if (handleKeyChangeMenu (result, 400, *safe, at))
+            return;
 
         auto& ed = *safe->getEdit();
-        if (result == 1)       safe->auditionChord (chord, true);
+        if (result == 1)       safe->auditionChord (chord, true, at);
         else if (result == 2)  safe->reharmoniseSelection (Theory::Level::rich);
         else if (result == 3)  safe->reharmoniseSelection (Theory::Level::advanced);
         else if (result == 4)  { if (safe->onSaveSelection) safe->onSaveSelection(); }
@@ -2717,15 +2805,15 @@ void TimelineLanes::showChordMenu (const ChordTrack::Event& ev)
             c.quality = Theory::qualities()[(size_t) (result - 100)].id;
             safe->beginUndoStep();
             ChordTrack::setChord (ed, node, c);
-            safe->auditionChord (c);
+            safe->auditionChord (c, false, at);
         }
-        else if (result >= 300)
+        else if (result >= 300 && result < 400)
         {
             auto c = chord;
             c.bass = result == 300 ? -1 : result - 301;
             safe->beginUndoStep();
             ChordTrack::setChord (ed, node, c);
-            safe->auditionChord (c);
+            safe->auditionChord (c, false, at);
         }
 
         if (safe->onChordsChanged) safe->onChordsChanged();
@@ -2821,11 +2909,75 @@ void TimelineView::reharmoniseSelection (Theory::Level level)
     refreshAll();
 }
 
-void TimelineView::auditionChord (const Theory::Chord& chord, bool arpeggio)
+void TimelineView::auditionChord (const Theory::Chord& chord, bool arpeggio, double beat)
 {
     const auto voicing = (Theory::Voicing) StudioEngine::getSetting ("chordVoicing", 2);
     const auto lh = (Theory::LeftHand) StudioEngine::getSetting ("chordLeftHand", 0);
-    engine.audition (Theory::voice (chord, currentKey(), voicing, lh), arpeggio);
+    engine.audition (Theory::voice (chord, keyAt (beat >= 0.0 ? beat : getPlayheadBeat()), voicing, lh), arpeggio);
+}
+
+Theory::Key TimelineView::keyAt (double beat)
+{
+    auto* ed = getEdit();
+    return ed != nullptr ? KeyChanges::keyAt (*ed, currentKey(), beat) : currentKey();
+}
+
+void TimelineView::keyChange (double beat, int delta)
+{
+    auto* ed = getEdit();
+    if (ed == nullptr) return;
+    const auto report = KeyChanges::add (*ed, currentKey(), beat, delta);
+    if (onChordsChanged) onChordsChanged();
+    if (onTracksChanged) onTracksChanged();
+    refreshAll();
+    Dialogs::message (this, "Key change", report, juce::MessageBoxIconType::NoIcon);
+}
+
+void TimelineView::removeKeyChange (double beat)
+{
+    auto* ed = getEdit();
+    if (ed == nullptr) return;
+    const auto report = KeyChanges::remove (*ed, currentKey(), beat);
+    if (onChordsChanged) onChordsChanged();
+    if (onTracksChanged) onTracksChanged();
+    refreshAll();
+    Dialogs::message (this, "Key change", report, juce::MessageBoxIconType::NoIcon);
+}
+
+// The key-change submenu (for a section or a chord); item ids firstId .. firstId + 7
+static void addKeyChangeMenu (juce::PopupMenu& menu, TimelineView& view, double beat, int firstId)
+{
+    juce::PopupMenu sub;
+    auto* ed = view.getEdit();
+    if (ed == nullptr) return;
+    const auto before = KeyChanges::keyAt (*ed, view.currentKey(), beat - 1.0e-3);
+    auto item = [&] (int i, int delta)
+    {
+        sub.addItem (firstId + i, KeyChanges::deltaName (delta).substring (0, 1).toUpperCase() + KeyChanges::deltaName (delta).substring (1)
+                                  + "  (to " + KeyChanges::keyName (KeyChanges::shifted (before, delta)) + ")");
+    };
+    item (0, 1);
+    item (1, 2);
+    item (2, 3);
+    sub.addSeparator();
+    item (3, -1);
+    item (4, -2);
+    if (KeyChanges::hasChangeAt (*ed, beat))
+    {
+        sub.addSeparator();
+        sub.addItem (firstId + 5, "Remove the key change here");
+    }
+    const auto now = KeyChanges::keyAt (*ed, view.currentKey(), beat);
+    menu.addSubMenu ("Key change from here (now " + KeyChanges::keyName (now) + ")", sub);
+}
+
+static bool handleKeyChangeMenu (int result, int firstId, TimelineView& view, double beat)
+{
+    if (result < firstId || result > firstId + 5) return false;
+    static const int deltas[] = { 1, 2, 3, -1, -2 };
+    if (result == firstId + 5) view.removeKeyChange (beat);
+    else                       view.keyChange (beat, deltas[result - firstId]);
+    return true;
 }
 
 //==============================================================================

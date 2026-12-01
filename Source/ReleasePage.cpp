@@ -1,3 +1,4 @@
+#include "Dialogs.h"
 #include "ReleasePage.h"
 #include "BackgroundWork.h"
 #include "Mp3Encoder.h"
@@ -272,8 +273,8 @@ void ReleasePage::makePackage()
     {
         juce::StringArray lines;
         for (auto& c : blocking) lines.add (c.text);
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Please fix these first",
-                                                lines.joinIntoString ("\n\n"));
+        Dialogs::message (nullptr, "Please fix these first",
+                                                lines.joinIntoString ("\n\n"), juce::MessageBoxIconType::WarningIcon);
         return;
     }
 

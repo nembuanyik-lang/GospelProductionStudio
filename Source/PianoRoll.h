@@ -1,4 +1,5 @@
 #pragma once
+#include "RollTools.h"
 
 #include "Timeline.h"
 
@@ -97,6 +98,7 @@ public:
 
     void setClip (te::MidiClip*);
     te::MidiClip* getClip() const                   { return clip.get(); }
+    Theory::Key rollKey() const;                    // the key in force where the clip starts
     bool isOpen() const                             { return clip != nullptr; }
 
     std::function<void()> onClose, onSplitChanged;
@@ -152,6 +154,18 @@ public:
     void scaleVelocity (double factor);
     void fitToChords();
     void selectClashes();
+
+    // Helpers from FL Studio's piano roll (1.7)
+    using Stamp = RollTools::Stamp;
+    Stamp stamp = Stamp::note;                       // what one click of the Draw tool draws
+    bool stayInKey = false;                          // drawn notes move to the nearest note of the key
+    std::vector<int> stampPitches (int clickedPitch, double editBeat) const;   // the notes one click draws
+    void strum (bool down, double milliseconds);
+    void arpeggiate (int pattern, double stepBeats);  // pattern: 0 up, 1 down, 2 up-down
+    void addChordsMenu (juce::PopupMenu&);           // the helpers, inside the Edit menu
+    bool handleChordsMenu (int result);
+    bool ghosts = true;                              // other tracks' notes shown faintly behind
+    bool showGhosts() const                         { return ghosts; }
     void copySelection();
     void pasteAtPlayhead();
     void duplicateSelection();

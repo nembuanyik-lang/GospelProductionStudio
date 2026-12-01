@@ -196,12 +196,16 @@ public:
     std::function<void (const Theory::Chord*)> onChordSelected;
     std::function<void()> onTogglePalette, onSaveSelection, onChordsChanged;
 
-    Theory::Key currentKey() const          { return getKey ? getKey() : Theory::Key(); }
+    Theory::Key currentKey() const          { return getKey ? getKey() : Theory::Key(); }     // the song's key
+    Theory::Key keyAt (double beat);                                                         // with key changes
+    Theory::Key keyAtPlayhead()             { return keyAt (getPlayheadBeat()); }
+    void keyChange (double beat, int delta);           // delta 0 with remove: back to the key before
+    void removeKeyChange (double beat);
     void selectChord (const juce::ValueTree&, bool extend);
     void clearChordSelection();
     void deleteSelectedChords();
     void reharmoniseSelection (Theory::Level);
-    void auditionChord (const Theory::Chord&, bool arpeggio = false);
+    void auditionChord (const Theory::Chord&, bool arpeggio = false, double beat = -1.0);   // beat: whose key (-1 = playhead)
     std::vector<ChordTrack::Event> getSelectedChordEvents() const;
 
     void paint (juce::Graphics&) override;

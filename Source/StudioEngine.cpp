@@ -3,6 +3,8 @@
 #include "StudioKeysPlugin.h"
 #include "SamplerPlugin.h"
 #include "OrganPlugin.h"
+#include "RhodesPlugin.h"
+#include "BassPlugin.h"
 #include "GuitarPlugin.h"
 #include "Percussion.h"
 #include "ClickSounds.h"
@@ -167,6 +169,8 @@ StudioEngine::StudioEngine()
     engine.getPluginManager().createBuiltInType<StudioKeysPlugin>();
     engine.getPluginManager().createBuiltInType<SamplerPlugin>();
     engine.getPluginManager().createBuiltInType<OrganPlugin>();
+    engine.getPluginManager().createBuiltInType<RhodesPlugin>();
+    engine.getPluginManager().createBuiltInType<BassPlugin>();
     engine.getPluginManager().createBuiltInType<GuitarPlugin>();
     engine.getPluginManager().createBuiltInType<PercussionPlugin>();
     engine.getPluginManager().createBuiltInType<MasterPlugin>();
@@ -227,6 +231,7 @@ StudioEngine::~StudioEngine()
 
     mirrors.clear();
     onScreenDevice.reset();
+    patternSync.reset();
     edit.reset();
     engine.getDeviceManager().saveSettings();
 }
@@ -368,6 +373,7 @@ void StudioEngine::loadEdit (const juce::File& file)
                 SongSafety::snapshot (getSongFile(), "closed");
         }
         discardNextLoad = false;
+        patternSync.reset();
         edit.reset();
     }
 
@@ -377,6 +383,7 @@ void StudioEngine::loadEdit (const juce::File& file)
 
     edit->editFileRetriever = [file] { return file; };
     edit->playInStopEnabled = true;
+    patternSync = std::make_unique<Patterns::Sync> (*edit);
 
     if (isNew)
     {
@@ -479,8 +486,9 @@ juce::String StudioEngine::trackNameFor (const juce::String& id)
 {
     if (id == "grand" || id == "grandFull" || id == "upright")  return "Piano";
     if (id == "organ")                                         return "Organ";
+    if (id == "rhodes")                                        return "Electric Piano";
     if (id == "guitar" || id == "guitarNylon")                  return "Guitar";
-    if (id == "bassFinger" || id == "bassPick")                 return "Bass";
+    if (id == "bassFinger" || id == "bassPick" || id == "bassGospel") return "Bass";
     if (id == "drums")                                         return "Drums";
     if (id == "percussion")                                    return "Percussion";
     if (id == "balafon")                                       return "Balafon";
@@ -500,7 +508,7 @@ bool StudioEngine::hasAutomaticName (te::Track& track)
 
     if (name.isEmpty())
         return true;
-    for (auto* automatic : { "Piano", "Organ", "Guitar", "Bass", "Drums", "Percussion", "Balafon", "My Sounds",
+    for (auto* automatic : { "Piano", "Electric Piano", "Organ", "Guitar", "Bass", "Drums", "Percussion", "Balafon", "My Sounds",
                              "Keys", "Instrument", "Track" })
         if (name == automatic)
             return true;
@@ -532,6 +540,11 @@ juce::String StudioEngine::uniqueTrackName (te::Edit& e, const juce::String& bas
 void StudioEngine::nameAfterInstrument (te::AudioTrack& track, const juce::String& newName)
 {
     if (! hasAutomaticName (track) || newName.isEmpty())
+        return;
+    // Already named for this kind of instrument (for example Bass, changing from one bass sound to another): keep it
+    const auto current = track.getName();
+    if (current.equalsIgnoreCase (newName)
+         || (current.startsWithIgnoreCase (newName + " ") && current.substring (newName.length() + 1).containsOnly ("0123456789")))
         return;
     const auto unique = uniqueTrackName (track.edit, newName, &track);
     if (track.getName() != unique)
@@ -657,6 +670,8 @@ juce::String StudioEngine::getInstrumentId (te::AudioTrack& track)
     auto* p = getInstrumentPlugin (track);
     if (auto* s = dynamic_cast<SamplerPlugin*> (p)) return s->instrumentId.get();
     if (dynamic_cast<OrganPlugin*> (p) != nullptr)  return "organ";
+    if (dynamic_cast<RhodesPlugin*> (p) != nullptr) return "rhodes";
+    if (dynamic_cast<BassPlugin*> (p) != nullptr)   return "bassGospel";
     if (auto* g = dynamic_cast<GuitarPlugin*> (p))    return g->sound.get() == 1 ? "guitarNylon" : "guitar";
     if (auto* pc = dynamic_cast<PercussionPlugin*> (p)) return pc->mode.get() == 1 ? "balafon" : "percussion";
     if (dynamic_cast<StudioKeysPlugin*> (p) != nullptr) return "studioKeys";
@@ -718,6 +733,8 @@ void StudioEngine::setInstrument (te::AudioTrack& track, const juce::String& ins
             p->deleteFromParent();
 
     const char* type = choice->kind == Instruments::Kind::organ   ? OrganPlugin::xmlTypeName
+                     : choice->kind == Instruments::Kind::rhodes  ? RhodesPlugin::xmlTypeName
+                     : choice->kind == Instruments::Kind::bass    ? BassPlugin::xmlTypeName
                      : choice->kind == Instruments::Kind::guitar  ? GuitarPlugin::xmlTypeName
                      : choice->kind == Instruments::Kind::percussion ? PercussionPlugin::xmlTypeName
                      : choice->kind == Instruments::Kind::sampler ? SamplerPlugin::xmlTypeName
@@ -747,7 +764,7 @@ void StudioEngine::createStarterLayout()
 
     struct Starter { const char* name; bool instrument; juce::uint32 colour; const char* instrumentId; };
     const Starter starters[] = { { "Organ",      true,  0xffc9774a, "organ" },
-                                 { "Bass",       true,  0xff5b8def, "bassFinger" },
+                                 { "Bass",       true,  0xff5b8def, SoundPacks::isInstalled ("bass-electric") ? "bassFinger" : "bassGospel" },
                                  { "Drums",      true,  0xffe07a4f, "drums" },
                                  { "Lead Vocal", false, 0xff4caf7d, "" },
                                  { "Choir",      false, 0xffb07ee0, "" } };

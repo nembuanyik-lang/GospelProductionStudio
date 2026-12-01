@@ -40,7 +40,8 @@ public:
     // Called by chips
     void chipClicked (const Theory::Chord&, bool arpeggio);
     void addChordAtPlayhead (const Theory::Chord&);
-    Theory::Key getKey() const                          { return timeline.currentKey(); }
+    Theory::Key getKey() const                          { return timeline.keyAtPlayhead(); }   // with key changes
+    Theory::Key getSongKey() const                      { return timeline.currentKey(); }
     Theory::Display getDisplay() const                  { return timeline.chordDisplay; }
     bool isCurrent (const Theory::Chord& c) const       { return hasCurrent && c == current; }
 
@@ -55,6 +56,7 @@ private:
     void timerCallback() override;
     void showTab (int);
     void rebuildPalette();
+    int shownTonic = -1;
     void schedulePaletteRebuild();
     void layoutPalette();
     void updateBuilderChord();

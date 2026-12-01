@@ -1,3 +1,4 @@
+#include "Dialogs.h"
 #include "PluginHost.h"
 #include "StudioEngine.h"
 #include "StudioLookAndFeel.h"
@@ -150,16 +151,16 @@ void showWindow (te::Plugin& p)
     {
         if (ep->isInitialisingAsync())
         {
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, ep->getName(),
-                                                    "The plugin is still loading. Try again in a moment.");
+            Dialogs::message (nullptr, ep->getName(),
+                                                    "The plugin is still loading. Try again in a moment.", juce::MessageBoxIconType::InfoIcon);
             return;
         }
         if (ep->getAudioPluginInstance() == nullptr)
         {
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, describe (p),
+            Dialogs::message (nullptr, describe (p),
                 "This plugin is not installed on this computer, or it could not start.\n\n"
                 "Install it with its own installer, then open Plugins and press \"Scan for plugins\". "
-                "Its settings are kept safely in the song until then.");
+                "Its settings are kept safely in the song until then.", juce::MessageBoxIconType::WarningIcon);
             return;
         }
     }

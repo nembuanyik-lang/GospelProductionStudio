@@ -1,3 +1,4 @@
+#include "Dialogs.h"
 #include "ExportPage.h"
 #include "ReleasePage.h"
 #include "Mp3Encoder.h"
@@ -225,8 +226,8 @@ void ExportPage::startExport()
             if (! warnings.isEmpty())
             {
                 safe->status.setColour (juce::Label::textColourId, warn);
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Exported, but check the levels",
-                                                        warnings.joinIntoString ("\n\n"));
+                Dialogs::message (nullptr, "Exported, but check the levels",
+                                                        warnings.joinIntoString ("\n\n"), juce::MessageBoxIconType::WarningIcon);
             }
         }
         else

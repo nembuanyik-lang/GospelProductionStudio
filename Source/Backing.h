@@ -3,6 +3,7 @@
 #include <tracktion_engine/tracktion_engine.h>
 #include "Theory.h"
 #include "ChordTrack.h"
+#include <map>
 
 namespace te = tracktion;
 
@@ -55,6 +56,18 @@ namespace Backing
         bool drumVariation = true;      // open hi-hat at phrase ends, ghost notes, crash on each new section
         bool growth = true;             // a sparer first verse, a lifted last chorus, a build into each section
         std::vector<std::pair<double, double>> singing;     // where the melody sings (beats); empty: phrase ends
+
+        // Your control over the band (version 1.6)
+        enum Level { simple = 0, normal = 1, busy = 2 };
+        int level[numPlayers] { normal, normal, normal, normal, normal };   // how much each player plays
+        juce::String sound[numPlayers];                 // an instrument id for the player's track; empty: keep its sound
+        std::map<juce::String, juce::String> sectionPlayers;   // section name -> "10111": who plays there (missing: everyone)
+        bool keepEdited = true;                         // never replace a band part you have edited
+        int onlyPlayer = -1;                            // >= 0: remake only this player (the others are left as they are)
+
+        juce::String toString() const;                  // saved with the song, so the band can be remade the same way
+        static Settings fromString (const juce::String&);
+        void justMyChords();                            // no runs, fills, answers, growth or drum variety
     };
 
     struct Note { int pitch = 60; double start = 0.0, length = 1.0; int velocity = 90; };     // song beats
@@ -84,7 +97,21 @@ namespace Backing
     juce::String apply (te::Edit&, const Theory::Key&, double beatsPerBar, const Settings&, TrackMaker = {});
     int remove (te::Edit&);                                     // removes the band's clips
     bool isBandClip (const te::Clip&);
+    bool isEditedBandClip (const te::Clip&);                    // a band clip you have changed since the band wrote it
+    int playerOfClip (const te::Clip&);                         // which player wrote this band clip (-1: not a band clip)
+    void applyLevel (std::vector<Part>&, const std::vector<ChordTrack::Event>&, const Theory::Key&, int player, int level, double beatsPerBar);
+    void applySections (std::vector<Part>&, const std::vector<SectionSpan>&, const std::map<juce::String, juce::String>&);
+    std::vector<juce::String> soundsFor (int player);           // instrument ids that suit the player
+
+    Settings savedSettings (te::Edit&);                         // the settings the band was last made with
+    // The right-click menu of a band clip: play it simpler or busier, change its sound, remake it
+    void addClipMenu (juce::PopupMenu&, te::Clip&, int firstItemId);
+    juce::String handleClipMenu (int itemId, int firstItemId, te::Clip&, const Theory::Key&, double beatsPerBar,
+                                 std::function<void (te::AudioTrack&, const juce::String&)> setSound);
+
+    using SoundSetter = std::function<void (te::AudioTrack&, const juce::String& instrumentId)>;
+    juce::String apply (te::Edit&, const Theory::Key&, double beatsPerBar, const Settings&, TrackMaker, SoundSetter);
 
     std::unique_ptr<juce::Component> createPanel (te::Edit&, std::function<Theory::Key()> getKey, std::function<double()> getBeatsPerBar,
-                                                  TrackMaker, std::function<void()> onChanged);
+                                                  TrackMaker, std::function<void()> onChanged, SoundSetter = {});
 }

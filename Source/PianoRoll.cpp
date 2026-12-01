@@ -67,7 +67,7 @@ void RollRuler::paint (juce::Graphics& g)
     auto strip = getLocalBounds().withTrimmedTop (rulerHeight).toFloat();
     g.setColour (card);
     g.fillRect (strip);
-    const auto key = owner.timeline.currentKey();
+    const auto key = owner.rollKey();
     for (const auto& e : owner.chordEvents)
     {
         const auto x1 = owner.beatToX (e.start), x2 = owner.beatToX (e.start + e.length);
@@ -103,7 +103,7 @@ void RollRuler::mouseDown (const juce::MouseEvent& e)
 
     if (e.y >= rulerHeight)
         if (const auto* ev = owner.chordAtBeat (beat))
-            owner.timeline.auditionChord (ev->chord);
+            owner.timeline.auditionChord (ev->chord, false, ev->start);
 
     owner.engine.setPositionSeconds (owner.timeline.beatToTime (owner.snapBeat (beat)).inSeconds());
     owner.repaint();
@@ -130,7 +130,7 @@ void RollRuler::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
 void RollKeys::paint (juce::Graphics& g)
 {
     using namespace StudioColours;
-    const auto key = owner.timeline.currentKey();
+    const auto key = owner.rollKey();
     const auto h = owner.noteHeight;
 
     g.fillAll (header);
@@ -215,7 +215,7 @@ void RollGrid::paint (juce::Graphics& g)
 {
     using namespace StudioColours;
     const auto w = (float) getWidth(), h = owner.noteHeight;
-    const auto key = owner.timeline.currentKey();
+    const auto key = owner.rollKey();
     const auto firstNote = owner.yToNote ((float) getHeight()), lastNoteVisible = owner.yToNote (0.0f);
 
     g.fillAll (juce::Colour (0xff15171c));
@@ -274,6 +274,34 @@ void RollGrid::paint (juce::Graphics& g)
     g.setColour (juce::Colours::black.withAlpha (0.38f));
     if (cx1 > 0) g.fillRect (0.0f, 0.0f, cx1, (float) getHeight());
     if (cx2 < w) g.fillRect (cx2, 0.0f, w - cx2, (float) getHeight());
+
+    // Other tracks' notes, faint behind (ghost notes)
+    if (owner.showGhosts())
+        if (auto* ed = owner.getEdit())
+            for (auto* t : te::getAudioTracks (*ed))
+            {
+                if (t == owner.getClip()->getTrack()) continue;
+                const auto colour = t->getColour();
+                for (auto* c : t->getClips())
+                {
+                    auto* mc = dynamic_cast<te::MidiClip*> (c);
+                    if (mc == nullptr || mc->isMuted()) continue;
+                    const auto cs = owner.timeline.timeToBeat (mc->getPosition().getStart());
+                    const auto ce = owner.timeline.timeToBeat (mc->getPosition().getEnd());
+                    if (owner.beatToX (ce) < 0 || owner.beatToX (cs) > w) continue;
+                    const auto offset = cs - mc->getContentBeatAtTime (mc->getPosition().getStart()).inBeats();
+                    g.setColour ((colour.isTransparent() ? juce::Colours::grey : colour).withAlpha (0.28f));
+                    for (auto* n : mc->getSequence().getNotes())
+                    {
+                        const auto b1 = juce::jmax (cs, offset + n->getStartBeat().inBeats());
+                        const auto b2 = juce::jmin (ce, offset + n->getEndBeat().inBeats());
+                        if (b2 <= b1) continue;
+                        const auto x1 = owner.beatToX (b1), x2 = owner.beatToX (b2);
+                        if (x2 < 0 || x1 > w) continue;
+                        g.fillRect (juce::Rectangle<float> (x1, owner.noteToY (n->getNoteNumber()), juce::jmax (2.0f, x2 - x1), h).reduced (0.5f, 2.0f));
+                    }
+                }
+            }
 
     // Notes
     const auto check = owner.checkNotes();
@@ -360,19 +388,23 @@ void RollGrid::addNoteAt (juce::Point<int> p)
         return;
 
     const auto startEdit = juce::jmax (owner.clipStartBeat(), owner.floorToGrid (owner.xToBeat ((float) p.x)));
-    const auto pitch = owner.yToNote ((float) p.y);
+    const auto pitches = owner.stampPitches (owner.yToNote ((float) p.y), startEdit);
     const auto length = owner.newNoteLength();
 
     owner.timeline.beginUndoStep();
-    auto* n = clip->getSequence().addNote (pitch, te::BeatPosition::fromBeats (owner.editToContent (startEdit)),
-                                           te::BeatDuration::fromBeats (length), 100, 0, owner.undo());
-    if (n == nullptr)
-        return;
-
     owner.clearSelection();
-    owner.select (n, false);
-    owner.hear (pitch);
-    beginNoteDrag (*n, Drag::resizeEnd, p);
+    te::MidiNote* first = nullptr;
+    for (auto pitch : pitches)
+        if (auto* n = clip->getSequence().addNote (pitch, te::BeatPosition::fromBeats (owner.editToContent (startEdit)),
+                                                   te::BeatDuration::fromBeats (length), 100, 0, owner.undo()))
+        {
+            owner.select (n, true);
+            if (first == nullptr) first = n;
+            owner.hear (pitch);
+        }
+    if (first == nullptr)
+        return;
+    beginNoteDrag (*first, Drag::resizeEnd, p);
     owner.notesChanged();
 }
 
@@ -594,7 +626,7 @@ void RollGrid::mouseMove (const juce::MouseEvent& e)
     else
         setMouseCursor (owner.drawMode ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
 
-    const auto key = owner.timeline.currentKey();
+    const auto key = owner.rollKey();
     const auto pitch = owner.yToNote ((float) e.y);
     owner.status = n != nullptr ? Theory::midiNoteName (n->getNoteNumber(), key) + "  velocity " + juce::String (n->getVelocity())
                                 : Theory::midiNoteName (pitch, key);
@@ -757,7 +789,7 @@ PianoRoll::PianoRoll (StudioEngine& e, TimelineView& t)
     lengthBox.onChange = [this] { StudioEngine::setSetting ("rollLength", lengthBox.getSelectedItemIndex()); };
     lengthBox.setTooltip ("Length of new notes");
 
-    editButton.setTooltip ("Quantise, transpose, legato, humanise, velocity, copy and paste");
+    editButton.setTooltip ("Chords with one click, stay in the key, strum, arpeggio, other tracks' notes; quantise, transpose, legato, humanise, velocity, copy and paste");
     editButton.onClick = [this] { showEditMenu(); };
 
     fitButton.setTooltip ("Move notes that clash with the chord onto the nearest chord tone (selected notes, or all)");
@@ -766,6 +798,11 @@ PianoRoll::PianoRoll (StudioEngine& e, TimelineView& t)
     checkToggle.setToggleState (StudioEngine::getSetting ("rollCheck", 1) != 0, juce::dontSendNotification);
     checkToggle.setTooltip ("White dot = chord tone. Red = clashes with the chord (outside the chord and the key).");
     checkToggle.onClick = [this] { StudioEngine::setSetting ("rollCheck", checkToggle.getToggleState() ? 1 : 0); repaint(); };
+
+    ghosts = StudioEngine::getSetting ("rollGhosts", 1) != 0;
+
+    stamp = (Stamp) juce::jlimit (0, 3, StudioEngine::getSetting ("rollStamp", 0));
+    stayInKey = StudioEngine::getSetting ("rollStayInKey", 0) != 0;
 
     zoomButton.setTooltip ("Show the whole clip");
     zoomButton.onClick = [this] { zoomToClip(); };
@@ -993,7 +1030,7 @@ void PianoRoll::updateStatus()
     const auto sel = getSelectedNotes();
     if (! sel.empty())
     {
-        const auto key = timeline.currentKey();
+        const auto key = rollKey();
         status = juce::String ((int) sel.size()) + (sel.size() == 1 ? " note selected: " + Theory::midiNoteName (sel.front()->getNoteNumber(), key)
                                                                          + "  velocity " + juce::String (sel.front()->getVelocity())
                                                                    : juce::String (" notes selected"));
@@ -1039,7 +1076,7 @@ PianoRoll::Fit PianoRoll::fitOf (const te::MidiNote& n) const
     if (ev == nullptr)
         return Fit::noChord;
 
-    const auto key = timeline.currentKey();
+    const auto key = rollKey();
     const auto pc = n.getNoteNumber() % 12;
     const auto tones = Theory::chordPitchClasses (ev->chord, key);
     if (std::find (tones.begin(), tones.end(), pc) != tones.end())
@@ -1132,6 +1169,133 @@ void PianoRoll::quantise (double strength, bool ends)
     notesChanged();
 }
 
+//==============================================================================
+//  Chords & arps (1.7): one-click chords, stay in the key, strum and arpeggio
+//==============================================================================
+std::vector<int> PianoRoll::stampPitches (int clicked, double editBeat) const
+{
+    const auto* e = chordAtBeat (editBeat);
+    return RollTools::stamp (clicked, stamp, stayInKey, rollKey(), e != nullptr ? &e->chord : nullptr);
+}
+
+namespace
+{
+    // The piano roll's notes as plain notes (content beats), and back
+    std::vector<RollTools::Note> plainNotes (const std::vector<te::MidiNote*>& notes)
+    {
+        std::vector<RollTools::Note> out;
+        for (auto* n : notes)
+            out.push_back ({ n->getNoteNumber(), n->getStartBeat().inBeats(), n->getLengthBeats().inBeats(), n->getVelocity() });
+        return out;
+    }
+}
+
+void PianoRoll::strum (bool down, double ms)
+{
+    auto* ed = getEdit();
+    if (ed == nullptr || clip == nullptr) return;
+    const auto targets = getTargetNotes();
+    auto plain = plainNotes (targets);
+    const int done = RollTools::strum (plain, down, [this, ed, ms] (double contentBeat)
+    {
+        const auto bpm = ed->tempoSequence.getTempoAt (timeline.beatToTime (contentToEdit (contentBeat))).getBpm();
+        return ms / 1000.0 * bpm / 60.0;
+    });
+    timeline.beginUndoStep();
+    for (size_t i = 0; i < targets.size(); ++i)            // strum only moves notes: same order, same pitches
+        targets[i]->setStartAndLength (te::BeatPosition::fromBeats (plain[i].start), te::BeatDuration::fromBeats (plain[i].length), undo());
+    status = done > 0 ? juce::String (done) + (done == 1 ? " chord strummed" : " chords strummed")
+                      : juce::String ("No chords to strum: select notes that start together");
+    notesChanged();
+}
+
+void PianoRoll::arpeggiate (int pattern, double stepBeats)
+{
+    if (clip == nullptr) return;
+    const auto targets = getTargetNotes();
+    auto plain = plainNotes (targets);
+    const int done = RollTools::arpeggiate (plain, pattern, stepBeats);
+    if (done == 0)
+    {
+        status = "No chords to arpeggiate: select notes that start together";
+        repaint();
+        return;
+    }
+    timeline.beginUndoStep();
+    auto& seq = clip->getSequence();
+    for (auto* n : targets) seq.removeNote (*n, undo());
+    std::vector<juce::ValueTree> made;
+    for (auto& n : plain)
+        if (auto* m = seq.addNote (n.pitch, te::BeatPosition::fromBeats (n.start), te::BeatDuration::fromBeats (n.length), n.velocity, 0, undo()))
+            made.push_back (m->state);
+    selection = made;
+    status = juce::String (done) + (done == 1 ? " chord made into an arpeggio" : " chords made into arpeggios");
+    notesChanged();
+}
+
+void PianoRoll::addChordsMenu (juce::PopupMenu& menu)
+{
+    const bool sel = ! getSelectedNotes().empty();
+    const juce::String target = sel ? " (selected)" : " (all chords)";
+    juce::PopupMenu drawMenu, strumMenu, arpMenu;
+    drawMenu.addItem (901, "One note", true, stamp == Stamp::note);
+    drawMenu.addItem (902, "A chord of the key (3 notes)", true, stamp == Stamp::triad);
+    drawMenu.addItem (903, "A 7th chord of the key (4 notes)", true, stamp == Stamp::seventh);
+    drawMenu.addItem (904, "The Chord Track's chord at that place", true, stamp == Stamp::chordTrack);
+    const char* what[] = { "one note", "a chord", "a 7th chord", "the Chord Track's chord" };
+    menu.addSectionHeader ("Chords and arpeggios");
+    menu.addSubMenu (juce::String ("Draw (B) makes: ") + what[(int) stamp], drawMenu);
+    menu.addItem (905, "Stay in the key (drawn notes never fall outside it)", true, stayInKey);
+    menu.addItem (906, "Show other tracks' notes faintly", true, ghosts);
+    strumMenu.addItem (910, "Down, quick (like a guitar)");
+    strumMenu.addItem (911, "Down, slow (a harp or a gentle ballad)");
+    strumMenu.addItem (912, "Up, quick");
+    strumMenu.addItem (913, "Up, slow");
+    menu.addSubMenu ("Strum" + target, strumMenu);
+    const char* names[] = { "Up", "Down", "Up and down" };
+    for (int p = 0; p < 3; ++p)
+    {
+        arpMenu.addSectionHeader (names[p]);
+        arpMenu.addItem (920 + p * 3, juce::String (names[p]) + " in 8ths");
+        arpMenu.addItem (921 + p * 3, juce::String (names[p]) + " in 16ths");
+        arpMenu.addItem (922 + p * 3, juce::String (names[p]) + " in triplets");
+    }
+    menu.addSubMenu ("Arpeggiate" + target, arpMenu);
+    menu.addSeparator();
+}
+
+bool PianoRoll::handleChordsMenu (int r)
+{
+    if (r >= 901 && r <= 904)
+    {
+        stamp = (Stamp) (r - 901);
+        StudioEngine::setSetting ("rollStamp", r - 901);
+        if (r > 901) { setDrawMode (true); drawButton.setToggleState (true, juce::dontSendNotification); }
+        const char* what[] = { "one note", "a chord of the key", "a 7th chord of the key", "the Chord Track's chord" };
+        status = juce::String ("Draw (B): one click makes ") + what[r - 901] + ".";
+    }
+    else if (r == 905)
+    {
+        stayInKey = ! stayInKey;
+        StudioEngine::setSetting ("rollStayInKey", stayInKey ? 1 : 0);
+        status = stayInKey ? "Drawn notes stay in the key." : "Drawn notes go exactly where you click.";
+    }
+    else if (r == 906)
+    {
+        ghosts = ! ghosts;
+        StudioEngine::setSetting ("rollGhosts", ghosts ? 1 : 0);
+    }
+    else if (r >= 910 && r <= 913) strum (r == 910 || r == 911, (r == 910 || r == 912) ? 18.0 : 45.0);
+    else if (r >= 920 && r <= 928)
+    {
+        const double steps[] = { 0.5, 0.25, 1.0 / 3.0 };
+        arpeggiate ((r - 920) / 3, steps[(r - 920) % 3]);
+    }
+    else return false;
+    repaint();
+    return true;
+}
+
 void PianoRoll::legato()
 {
     auto notes = getTargetNotes();
@@ -1193,7 +1357,7 @@ void PianoRoll::scaleVelocity (double factor)
 void PianoRoll::fitToChords()
 {
     const auto notes = getTargetNotes();
-    const auto key = timeline.currentKey();
+    const auto key = rollKey();
     int moved = 0;
 
     timeline.beginUndoStep();
@@ -1333,6 +1497,7 @@ void PianoRoll::showEditMenu()
     vel.addItem (31, "Softer (-10%)");
     vel.addItem (32, "Set all to 100");
 
+    addChordsMenu (menu);
     menu.addSubMenu ("Quantise to the grid" + target, quant);
     menu.addSubMenu ("Transpose" + target, transposeMenu);
     menu.addSubMenu ("Velocity" + target, vel);
@@ -1351,6 +1516,8 @@ void PianoRoll::showEditMenu()
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&editButton), [safe] (int r)
     {
         if (safe == nullptr || r == 0)
+            return;
+        if (safe->handleChordsMenu (r))
             return;
         switch (r)
         {
@@ -1610,4 +1777,12 @@ void PianoRoll::resized()
 
     scrollYBy (0);
     updateScrollbars();
+}
+
+Theory::Key PianoRoll::rollKey() const
+{
+    // The key where this clip starts (a key change moves the roll's scale and chord names with it)
+    if (clip != nullptr)
+        return timeline.keyAt (timeline.timeToBeat (clip->getPosition().getStart()));
+    return timeline.currentKey();
 }

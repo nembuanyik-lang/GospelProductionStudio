@@ -1,5 +1,6 @@
 #include "ChordTrack.h"
 #include "StudioEngine.h"
+#include "KeyChanges.h"
 
 namespace ChordTrack
 {
@@ -171,7 +172,7 @@ juce::String chordsToNotes (te::Edit& edit, const Theory::Key& key, const NotesO
                 for (size_t i = 0; i < events.size(); ++i)
                 {
                     const auto& e = events[i];
-                    const auto notes = Theory::voice (e.chord, key, o.voicing, o.leftHand, centre);
+                    const auto notes = Theory::voice (e.chord, KeyChanges::keyAt (edit, key, e.start), o.voicing, o.leftHand, centre);
                     centre = Theory::rightHandCentre (notes);
 
                     auto start = e.start - first;
@@ -202,7 +203,7 @@ juce::String chordsToNotes (te::Edit& edit, const Theory::Key& key, const NotesO
                     if (o.anticipate && i > 0)                      { start -= 0.5; length += 0.5; }
                     if (o.anticipate && i + 1 < events.size())      length -= 0.5;
 
-                    seq.addNote (Theory::bassNote (e.chord, key), te::BeatPosition::fromBeats (juce::jmax (0.0, start)),
+                    seq.addNote (Theory::bassNote (e.chord, KeyChanges::keyAt (edit, key, e.start)), te::BeatPosition::fromBeats (juce::jmax (0.0, start)),
                                  te::BeatDuration::fromBeats (juce::jmax (0.25, length - 0.05)), 100, 0, &edit.getUndoManager());
                 }
                 done.add (bass->getName());

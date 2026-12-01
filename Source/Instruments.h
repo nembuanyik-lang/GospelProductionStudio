@@ -9,7 +9,7 @@
 //==============================================================================
 namespace Instruments
 {
-    enum class Kind { sampler, organ, studioKeys, guitar, percussion };
+    enum class Kind { sampler, organ, studioKeys, guitar, percussion, rhodes, bass };
 
     struct Choice
     {

@@ -39,6 +39,7 @@ namespace Dialogs
                                           .withMessage (text)
                                           .withButton ("OK", 0)
                                           .withAssociatedComponent (parent),
-                                      nullptr);
+                                      [] (int) {});      // a callback keeps it truly asynchronous: with none, JUCE runs a
+                                                         // hidden modal loop here, which crashed when called from a timer
     }
 }

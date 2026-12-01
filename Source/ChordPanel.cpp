@@ -392,9 +392,18 @@ void ChordPanel::schedulePaletteRebuild()
 
 void ChordPanel::timerCallback()
 {
-    // Follow the chord under the playhead for the "Next" suggestions.
+    // Follow the key under the playhead (key changes) and the chord there for the "Next" suggestions.
     auto* ed = timeline.getEdit();
-    if (ed == nullptr || ! timeline.selectedChords.empty())
+    if (ed == nullptr)
+        return;
+    const auto key = getKey();
+    if (key.tonic != shownTonic)
+    {
+        shownTonic = key.tonic;
+        schedulePaletteRebuild();
+        repaint();
+    }
+    if (! timeline.selectedChords.empty())
         return;
 
     const auto events = ChordTrack::getEvents (*ed);
@@ -630,7 +639,7 @@ void ChordPanel::chordsToNotes()
         o.leftHand = (Theory::LeftHand) safe->leftHandBox.getSelectedItemIndex();
 
         safe->timeline.beginUndoStep();
-        const auto report = ChordTrack::chordsToNotes (*safe->timeline.getEdit(), safe->getKey(), o);
+        const auto report = ChordTrack::chordsToNotes (*safe->timeline.getEdit(), safe->getSongKey(), o);
         safe->timeline.refreshAll();
         Dialogs::message (safe.getComponent(), "Chords to notes",
                           report + "\nPress Play to hear them. If you change the chords or the key, run this again.",

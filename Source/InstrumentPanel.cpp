@@ -1,5 +1,8 @@
+#include "Dialogs.h"
 #include "InstrumentPanel.h"
 #include "OrganPlugin.h"
+#include "RhodesPlugin.h"
+#include "BassPlugin.h"
 #include "SamplerPlugin.h"
 #include "SoundLibrary.h"
 #include "MySounds.h"
@@ -302,6 +305,9 @@ namespace
             controls.clear();
             drawbarComps.clear();
             organ = nullptr;
+            rhodes = nullptr;
+            bass = nullptr;
+            rhodesSliders.clear();
             sampler = nullptr;
             soundList = nullptr;
             soundRows.clear();
@@ -311,6 +317,8 @@ namespace
 
             plugin = StudioEngine::getInstrumentPlugin (*track);
             organ = dynamic_cast<OrganPlugin*> (plugin.get());
+            rhodes = dynamic_cast<RhodesPlugin*> (plugin.get());
+            bass = dynamic_cast<BassPlugin*> (plugin.get());
             sampler = dynamic_cast<SamplerPlugin*> (plugin.get());
 
             const auto currentId = StudioEngine::getInstrumentId (*track);
@@ -319,6 +327,8 @@ namespace
                     instrumentBox.setSelectedId ((int) i + 1, juce::dontSendNotification);
 
             if (organ != nullptr)      buildOrgan();
+            else if (rhodes != nullptr) buildRhodes();
+            else if (bass != nullptr)   buildBass();
             else if (sampler != nullptr && sampler->isMySounds()) buildMySounds();
             else if (sampler != nullptr) buildSampler();
 
@@ -389,7 +399,23 @@ namespace
                             leslieLight.translated (16, -2).withWidth (60).withHeight (16), juce::Justification::centredLeft);
             }
 
-            if (plugin != nullptr && organ == nullptr && sampler == nullptr)
+            if (rhodes != nullptr)
+            {
+                g.setColour (textDim);
+                g.setFont (studioFont (13.5f));
+                g.drawFittedText ("Built from the sound of a real tine and pickup: play softly for a round, bell-like tone, hard for the growl (bark). "
+                                  "The sustain pedal works.", statusArea, juce::Justification::centredLeft, 2);
+            }
+
+            if (bass != nullptr)
+            {
+                g.setColour (textDim);
+                g.setFont (studioFont (13.5f));
+                g.drawFittedText ("Built from the sound of a real plucked string: soft is round and warm, hard has punch. "
+                                  "Pitch bend works for slides.", statusArea, juce::Justification::centredLeft, 2);
+            }
+
+            if (plugin != nullptr && organ == nullptr && sampler == nullptr && rhodes == nullptr && bass == nullptr)
             {
                 g.setColour (textDim);
                 g.setFont (studioFont (14.0f));
@@ -415,6 +441,10 @@ namespace
 
             if (organ != nullptr)
                 layoutOrgan (area);
+            else if (rhodes != nullptr)
+                layoutRhodes (area);
+            else if (bass != nullptr)
+                layoutBass (area);
             else if (sampler != nullptr && sampler->isMySounds())
                 layoutMySounds (area);
             else if (sampler != nullptr)
@@ -555,6 +585,141 @@ namespace
         }
 
         //---------------------------------------------------------------------
+        //---------------------------------------------------------------------
+        void buildRhodes()
+        {
+            auto* presets = addControl (new juce::ComboBox());
+            presets->setTextWhenNothingSelected ("Preset...");
+            for (size_t i = 0; i < RhodesPlugin::presets().size(); ++i)
+                presets->addItem (RhodesPlugin::presets()[i].name, (int) i + 1);
+            presets->setText (rhodes->presetName.get(), juce::dontSendNotification);
+            presets->onChange = [this, presets]
+            {
+                const auto i = presets->getSelectedId() - 1;
+                if (! juce::isPositiveAndBelow (i, (int) RhodesPlugin::presets().size())) return;
+                rhodes->getUndoManager()->beginNewTransaction();
+                rhodes->applyPreset (RhodesPlugin::presets()[(size_t) i]);
+                for (auto& [sl, value] : rhodesSliders) sl->setValue (value->get(), juce::dontSendNotification);
+            };
+            presetBox = presets;
+
+            auto slider = [this, presets] (juce::CachedValue<float>& value, double lo, double hi, double step, const juce::String& suffix, const juce::String& tip)
+            {
+                auto* sl = addControl (new juce::Slider (juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight));
+                sl->setRange (lo, hi, step);
+                sl->setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
+                sl->setTextValueSuffix (suffix);
+                sl->setValue (value.get(), juce::dontSendNotification);
+                sl->setTooltip (tip);
+                sl->onDragStart = [this] { rhodes->getUndoManager()->beginNewTransaction(); };
+                sl->onValueChange = [this, sl, &value, presets]
+                {
+                    value = (float) sl->getValue();
+                    rhodes->presetName = "Custom";
+                    presets->setText ("Custom", juce::dontSendNotification);
+                };
+                rhodesSliders.push_back ({ sl, &value });
+                return sl;
+            };
+            slider (rhodes->tone, 0.0, 1.0, 0.01, "", "Tone: lower is darker and warmer, higher is brighter");
+            slider (rhodes->bell, 0.0, 1.0, 0.01, "", "Bell: the metallic 'ding' at the start of each note");
+            slider (rhodes->bark, 0.0, 1.0, 0.01, "", "Bark: how much the sound growls when you play hard");
+            slider (rhodes->tremRate, 0.5, 10.0, 0.1, " Hz", "Tremolo speed: how fast the sound moves between left and right");
+            slider (rhodes->tremDepth, 0.0, 1.0, 0.01, "", "Tremolo depth: 0 is off");
+            slider (rhodes->drive, 0.0, 1.0, 0.01, "", "Amp drive: warmth, then grit");
+            slider (rhodes->decay, 0.5, 2.0, 0.01, "x", "How long notes ring (1x = natural)");
+            slider (rhodes->volumeDb, -24.0, 6.0, 0.1, " dB", "Electric piano volume");
+        }
+
+        void layoutRhodes (juce::Rectangle<int> area)
+        {
+            const char* names[] = { "Tone", "Bell", "Bark (growl when played hard)", "Tremolo speed", "Tremolo depth", "Amp drive", "Ring length", "Volume" };
+            auto row = [&] (juce::Rectangle<int>& col, int h, const juce::String& label)
+            {
+                labels.push_back ({ col.removeFromTop (16), label });
+                auto r = col.removeFromTop (h);
+                col.removeFromTop (8);
+                return r;
+            };
+            auto left = area.removeFromLeft (area.getWidth() / 2 - 10);
+            area.removeFromLeft (20);
+            auto right = area;
+            presetBox->setBounds (row (left, 28, "Preset").withWidth (300));
+            for (size_t i = 0; i < rhodesSliders.size(); ++i)
+            {
+                auto& col = i < 3 ? left : right;
+                rhodesSliders[i].first->setBounds (row (col, 26, names[i]));
+            }
+        }
+
+        void buildBass()
+        {
+            auto* presets = addControl (new juce::ComboBox());
+            presets->setTextWhenNothingSelected ("Preset...");
+            for (size_t i = 0; i < BassPlugin::presets().size(); ++i)
+                presets->addItem (BassPlugin::presets()[i].name, (int) i + 1);
+            presets->setText (bass->presetName.get(), juce::dontSendNotification);
+            presets->onChange = [this, presets]
+            {
+                const auto i = presets->getSelectedId() - 1;
+                if (! juce::isPositiveAndBelow (i, (int) BassPlugin::presets().size())) return;
+                bass->getUndoManager()->beginNewTransaction();
+                bass->applyPreset (BassPlugin::presets()[(size_t) i]);
+                for (auto& [sl, value] : rhodesSliders) sl->setValue (value->get(), juce::dontSendNotification);
+            };
+            presetBox = presets;
+
+            auto slider = [this, presets] (juce::CachedValue<float>& value, double lo, double hi, double step, const juce::String& suffix, const juce::String& tip)
+            {
+                auto* sl = addControl (new juce::Slider (juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight));
+                sl->setRange (lo, hi, step);
+                sl->setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
+                sl->setTextValueSuffix (suffix);
+                sl->setValue (value.get(), juce::dontSendNotification);
+                sl->setTooltip (tip);
+                sl->onDragStart = [this] { bass->getUndoManager()->beginNewTransaction(); };
+                sl->onValueChange = [this, sl, &value, presets]
+                {
+                    value = (float) sl->getValue();
+                    bass->presetName = "Custom";
+                    presets->setText ("Custom", juce::dontSendNotification);
+                };
+                rhodesSliders.push_back ({ sl, &value });
+                return sl;
+            };
+            slider (bass->tone, 0.0, 1.0, 0.01, "", "Tone: lower is darker and rounder, higher is brighter");
+            slider (bass->pickupPos, 0.0, 1.0, 0.01, "", "Pickup: 0 near the neck (deep and round), 1 near the bridge (tight and growly)");
+            slider (bass->pluck, 0.0, 1.0, 0.01, "", "Pluck: 0 fingers (soft and warm), 1 a pick (clear attack)");
+            slider (bass->slap, 0.0, 1.0, 0.01, "", "Slap: the bright, clacky thumb sound for praise breaks; 0 is off");
+            slider (bass->mute, 0.0, 1.0, 0.01, "", "Mute: a palm resting on the strings; higher is a shorter, thumpy note");
+            slider (bass->sub, 0.0, 1.0, 0.01, "", "Sub: extra deep low end (modern gospel); check it on headphones");
+            slider (bass->drive, 0.0, 1.0, 0.01, "", "Amp drive: warmth, then grit");
+            slider (bass->punch, 0.0, 1.0, 0.01, "", "Punch: holds every note at an even level, like a studio compressor");
+            slider (bass->sustain, 0.5, 2.0, 0.01, "x", "How long notes ring (1x = natural)");
+            slider (bass->volumeDb, -24.0, 6.0, 0.1, " dB", "Bass volume");
+        }
+
+        void layoutBass (juce::Rectangle<int> area)
+        {
+            const char* names[] = { "Tone", "Pickup (neck to bridge)", "Pluck (fingers to pick)", "Slap", "Mute (palm on the strings)", "Sub (deep low end)", "Amp drive", "Punch (compressor)", "Ring length", "Volume" };
+            auto row = [&] (juce::Rectangle<int>& col, int h, const juce::String& label)
+            {
+                labels.push_back ({ col.removeFromTop (16), label });
+                auto r = col.removeFromTop (h);
+                col.removeFromTop (8);
+                return r;
+            };
+            auto left = area.removeFromLeft (area.getWidth() / 2 - 10);
+            area.removeFromLeft (20);
+            auto right = area;
+            presetBox->setBounds (row (left, 28, "Preset").withWidth (300));
+            for (size_t i = 0; i < rhodesSliders.size(); ++i)
+            {
+                auto& col = i < 5 ? left : right;
+                rhodesSliders[i].first->setBounds (row (col, 26, names[i]));
+            }
+        }
+
         void buildSampler()
         {
             auto slider = [this] (juce::CachedValue<float>& value, double lo, double hi, double step, const juce::String& suffix, const juce::String& tip)
@@ -701,9 +866,9 @@ namespace
             }
             rebuildSoundRows();
             if (skipped > 0)
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "My Sounds",
+                Dialogs::message (nullptr, "My Sounds",
                     juce::String (skipped) + (skipped == 1 ? " file was" : " files were")
-                    + " not added: only audio files up to one minute long can be sounds. For longer audio (a loop or a backing track), import it on an audio track.");
+                    + " not added: only audio files up to one minute long can be sounds. For longer audio (a loop or a backing track), import it on an audio track.", juce::MessageBoxIconType::InfoIcon);
         }
 
         bool isInterestedInFileDrag (const juce::StringArray&) override  { return sampler != nullptr && sampler->isMySounds(); }
@@ -727,6 +892,11 @@ namespace
                 juce::MessageManager::callAsync ([] { InstrumentPanel::closeAll(); });
                 return;
             }
+            if (track->getName() != shownName)       // renamed while the window is open
+            {
+                shownName = track->getName();
+                repaint (titleArea);
+            }
             if (StudioEngine::getInstrumentPlugin (*track) != plugin.get())
             {
                 rebuild();
@@ -749,6 +919,10 @@ namespace
         te::AudioTrack* track;
         te::Plugin::Ptr plugin;
         OrganPlugin* organ = nullptr;
+        RhodesPlugin* rhodes = nullptr;
+        BassPlugin* bass = nullptr;
+        juce::String shownName;
+        std::vector<std::pair<juce::Slider*, juce::CachedValue<float>*>> rhodesSliders;
         SamplerPlugin* sampler = nullptr;
 
         juce::ComboBox instrumentBox;
