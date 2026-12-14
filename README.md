@@ -1,6 +1,6 @@
 # Gospel Production Studio
 
-**Current build: version 1.10.0.** Runs on Tracktion Engine. All 22 steps of the original plan are done; now working through the improvement plan (Steps 23 to 49) from the professional review.
+**Current build: version 1.12.0.** Runs on Tracktion Engine. All 22 steps of the original plan are done; now working through the improvement plan (Steps 23 to 49) from the professional review.
 
 Stage 0 set up the GitHub build and produced the first version of the studio: the **Studio Shell**. It opens with the professional interface, connects to your audio device, plays a test tone, and detects your keyboard (YPT-240), which you can then play.
 
@@ -67,6 +67,30 @@ From version 0.4.0 the app updates itself from your GitHub Releases:
 | 22. Chord detection, stem separation and the help assistant | **Done in 1.0.0**. The plan is complete |
 
 Built along the way, outside the plan: the drum grid, My Sounds and loops that follow the tempo. The older test sections below keep the numbers they were delivered with (for example "Step 16 test: Vocal tuning" is plan Step 13).
+
+---
+
+## Echo and howl test (1.12.0): recording without headphones
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Laptop speakers on, no headphones. Arm an audio track (R) | A message explains the echo and howl; your voice is not played through the speakers (no howl) |
+| 2 | Record a verse with the band playing from the speakers | On playback the band sounds doubled (an echo) |
+| 3 | Right-click the recording, "Remove the band that leaked in (recorded without headphones)" | After a few seconds a message says how much quieter the band's copy is and how late it arrived; the echo is gone, the voice stays |
+| 4 | Right-click again, "Back to the recording with the band in it" (or Undo) | The echo is back |
+| 5 | Do step 3 on a recording made with headphones | It says the band could not be heard and changes nothing |
+
+---
+
+## Laptop microphone and harmonies test (1.11.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Record a verse with the laptop microphone, with a fan on | The recording has a clear hiss or hum between phrases |
+| 2 | Right-click the recording, "Reduce background noise", "Normal" | A message says how far the noise was under the voice; between phrases it is much quieter, the voice sounds the same |
+| 3 | Right-click again, "Reduce background noise", "Back to the original recording" | The noise is back (Undo does the same) |
+| 4 | Make harmonies ("Full choir") from the cleaned recording | Alto, tenor and bass are clearly heard, a little under the lead |
+| 5 | Listen where the chords change under a held or wobbly note | The harmonies change with the chord; no note sounds wrong against the chord |
 
 ---
 

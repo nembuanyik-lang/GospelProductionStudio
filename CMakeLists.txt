@@ -4,7 +4,7 @@
 # =============================================================================
 cmake_minimum_required(VERSION 3.22)
 
-project(GospelProductionStudio VERSION 1.10.0 LANGUAGES C CXX)
+project(GospelProductionStudio VERSION 1.12.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -83,6 +83,8 @@ target_sources(GospelProductionStudio PRIVATE
     Source/RhodesPlugin.cpp
     Source/BassPlugin.cpp
     Source/KeyChanges.cpp
+    Source/Denoise.cpp
+    Source/Leak.cpp
     Source/Grooves.cpp
     Source/DrumGrid.cpp
     Source/MySounds.cpp
