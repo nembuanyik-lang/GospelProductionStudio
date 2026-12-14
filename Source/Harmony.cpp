@@ -7,6 +7,7 @@
 #include "AudioEdit.h"
 #include "StudioLookAndFeel.h"
 #include "BackgroundWork.h"
+#include "Denoise.h"
 #include <tracktion_engine/3rd_party/signalsmith-stretch/signalsmith-stretch.h>
 
 namespace Harmony
@@ -223,7 +224,29 @@ namespace Harmony
             }
         }
 
-        // Notes: a steady pitch (vibrato allowed); a new note when the pitch moves for ~20 ms
+        // The pitch without its vibrato: the average over about 190 ms (one vibrato cycle), voiced frames only.
+        // A note ends when this line moves away; vibrato and a wobbly voice no longer hide a semitone step.
+        std::vector<float> line ((size_t) frames, 0.0f);
+        {
+            const int K = juce::jmax (2, juce::roundToInt (0.095 / m.frameSec));
+            std::vector<double> sum ((size_t) frames + 1, 0.0);
+            std::vector<int> cnt ((size_t) frames + 1, 0);
+            for (int f = 0; f < frames; ++f)
+            {
+                const bool v = m.pitch[(size_t) f] > 0.0f;
+                sum[(size_t) f + 1] = sum[(size_t) f] + (v ? m.pitch[(size_t) f] : 0.0);
+                cnt[(size_t) f + 1] = cnt[(size_t) f] + (v ? 1 : 0);
+            }
+            for (int f = 0; f < frames; ++f)
+            {
+                if (m.pitch[(size_t) f] <= 0.0f) continue;
+                const int a = juce::jmax (0, f - K), b = juce::jmin (frames, f + K + 1);
+                const int c = cnt[(size_t) b] - cnt[(size_t) a];
+                line[(size_t) f] = c > 0 ? (float) ((sum[(size_t) b] - sum[(size_t) a]) / c) : m.pitch[(size_t) f];
+            }
+        }
+
+        // Notes: a steady pitch (vibrato allowed); a new note when the pitch line moves for ~25 ms
         auto timeOf = [&] (int f) { return m.firstFrameSec + f * m.frameSec; };
         auto close = [&] (int from, int to)
         {
@@ -261,10 +284,10 @@ namespace Harmony
                 continue;
             }
             const auto centre = sum / count;
-            if (std::abs (p - centre) > 0.65)
+            if (std::abs (line[(size_t) f] - centre) > 0.45 && std::abs (p - centre) > 0.3)
             {
                 if (candidate < 0) candidate = f;
-                if (f - candidate >= 3)
+                if (f - candidate >= 4)
                 {
                     close (start, candidate - 1);
                     start = candidate;
@@ -333,6 +356,7 @@ namespace Harmony
             const int ch = (int) juce::jlimit (1u, 2u, r->numChannels);
             juce::AudioBuffer<float> b (ch, (int) r->lengthInSamples);
             r->read (&b, 0, b.getNumSamples(), 0, true, ch > 1);
+            Denoise::process (b, r->sampleRate, 0.7f);         // a fan or hiss confuses the pitch finder
             m = findMelody (b, r->sampleRate);
         }
         const juce::ScopedLock sl (lock);
@@ -418,6 +442,66 @@ namespace Harmony
             if (overlap > most) { most = overlap; best = &c; }
         }
         return best;
+    }
+
+    int meantNote (float sung, const ChordSpan* chord, const Theory::Key& key)
+    {
+        const int nearest = juce::roundToInt (sung);
+        if (std::abs (sung - (float) nearest) < 0.3f)
+            return nearest;
+        // Between two notes (the singer was quite sharp or flat): the one that belongs to the chord, then to the key
+        const int lo = (int) std::floor (sung), hi = lo + 1;
+        auto score = [&] (int n)
+        {
+            const int pc = ((n % 12) + 12) % 12;
+            int sc = Theory::isInKey (pc, key) ? 1 : 0;
+            if (chord != nullptr && std::find (chord->upper.begin(), chord->upper.end(), pc) != chord->upper.end()) sc += 2;
+            return sc;
+        };
+        const int a = score (lo), b = score (hi);
+        return a == b ? nearest : (a > b ? lo : hi);
+    }
+
+    Melody fitToSong (const Melody& in, const Context& ctx)
+    {
+        Melody m = in;
+        m.notes.clear();
+        auto middlePitch = [&] (double from, double to)
+        {
+            std::vector<float> v;
+            for (size_t f = 0; f < in.pitch.size(); ++f)
+            {
+                const auto t = in.firstFrameSec + (double) f * in.frameSec;
+                if (t >= from && t <= to && in.pitch[f] > 0.0f) v.push_back (in.pitch[f]);
+            }
+            if (v.empty()) return 0.0f;
+            std::nth_element (v.begin(), v.begin() + (long) v.size() / 2, v.end());
+            return v[v.size() / 2];
+        };
+        for (const auto& n : in.notes)
+        {
+            // A note held across a chord change becomes two: each part follows its own chord
+            std::vector<double> cuts;
+            for (auto& c : ctx.chords)
+                if (c.start > n.start + 0.08 && c.start < n.end - 0.08) cuts.push_back (c.start);
+            std::sort (cuts.begin(), cuts.end());
+            cuts.erase (std::unique (cuts.begin(), cuts.end()), cuts.end());
+            cuts.push_back (n.end);
+            double from = n.start;
+            for (auto to : cuts)
+            {
+                Note piece = n;
+                piece.start = from;
+                piece.end = to;
+                if (cuts.size() > 1)
+                    if (const auto p = middlePitch (from, to); p > 0.0f) piece.sung = p;
+                m.notes.push_back (piece);
+                from = to;
+            }
+        }
+        for (auto& n : m.notes)
+            n.note = meantNote (n.sung, chordFor (ctx, n), ctx.key);
+        return m;
     }
 
     std::vector<int> planPart (int part, const Melody& melody, const Context& ctx)
@@ -599,6 +683,20 @@ namespace Harmony
         std::vector<float> mono ((size_t) n, 0.0f);
         for (int c = 0; c < inCh; ++c)
             juce::FloatVectorOperations::addWithMultiply (mono.data(), in.getReadPointer (c), 1.0f / (float) inCh, n);
+        {
+            // Background noise would be moved to the new notes too and make the harmony muddy
+            float* chans[1] = { mono.data() };
+            juce::AudioBuffer<float> view (chans, 1, n);
+            Denoise::process (view, sr, 0.7f);
+        }
+        auto voicedLevel = [&] (const float* x, int len)
+        {
+            double e = 0.0; long cnt = 0;
+            for (auto& nt : melody.notes)
+                for (int i = juce::jmax (0, (int) (nt.start * sr)); i < juce::jmin (len, (int) (nt.end * sr)); ++i) { e += (double) x[i] * x[i]; ++cnt; }
+            return cnt > 0 ? std::sqrt (e / (double) cnt) : 0.0;
+        };
+        const double sourceLevel = voicedLevel (mono.data(), n);
 
         singers = juce::jlimit (1, 4, singers);
         looseness = juce::jlimit (0.0f, 1.0f, looseness);
@@ -711,6 +809,19 @@ namespace Harmony
                 const auto v = voice[(size_t) (i + lat)] * norm * g;
                 L[o] += v * gl;
                 if (R != nullptr) R[o] += v * gr;
+            }
+        }
+
+        // As loud as the lead (moving a voice down, or a darker tone, loses level); the part's fader sets the balance
+        {
+            double outLevel = 0.0;
+            for (int c = 0; c < out.getNumChannels(); ++c) outLevel += voicedLevel (out.getReadPointer (c), n) / out.getNumChannels();
+            if (outLevel > 1.0e-9 && sourceLevel > 1.0e-9)
+            {
+                const auto g = (float) juce::jlimit (0.5, 4.0, sourceLevel / outLevel);
+                out.applyGain (g);
+                const auto peak = out.getMagnitude (0, n);
+                if (peak > 0.98f) out.applyGain (0.98f / peak);
             }
         }
 
@@ -851,7 +962,7 @@ namespace Harmony
         auto info = prepare (clip, key);
         if (! info.ok)
             return info.problem;
-        const auto melody = findMelody (info.source);
+        const auto melody = fitToSong (findMelody (info.source), info.context);
         if (melody.notes.empty())
             return "No sung notes were found in this clip.";
 
@@ -990,9 +1101,10 @@ namespace Harmony
                 {
                     juce::Component::SafePointer<Panel> safe (this);
                     const auto src = clipInfo.source;
-                    BackgroundWork::run ("Listening to the melody", [safe, src] (const std::atomic<bool>&)
+                    const auto songCtx = clipInfo.context;
+                    BackgroundWork::run ("Listening to the melody", [safe, src, songCtx] (const std::atomic<bool>&)
                     {
-                        auto m = std::make_shared<Melody> (findMelody (src));
+                        auto m = std::make_shared<Melody> (fitToSong (findMelody (src), songCtx));
                         BackgroundWork::onMessageThread ([safe, m]
                         {
                             if (auto* p = safe.getComponent())

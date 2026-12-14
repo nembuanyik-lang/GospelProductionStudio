@@ -163,6 +163,10 @@ public:
     te::WaveInputDevice* getTrackInput (te::AudioTrack&) const;
     void setTrackInput (te::AudioTrack&, te::WaveInputDevice*);        // nullptr = no input
     bool isAudioArmed (te::AudioTrack&) const;
+    // The laptop's own microphone and speakers (no headphones): the mic hears the speakers.
+    // Arming then turns "hear the input" off, or the sound goes round (a howl) and the band is recorded twice.
+    bool usingLaptopMicAndSpeakers() const;
+    static bool looksLikeLaptopSpeakers (const juce::String& inputName, const juce::String& outputName);
     void setAudioArmed (te::AudioTrack&, bool);
     float getTrackInputLevel (te::AudioTrack&);                         // 0..1, for the header meter
     bool areInputsMono() const;

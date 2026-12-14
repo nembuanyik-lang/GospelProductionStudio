@@ -280,6 +280,9 @@ namespace Learn
                 {
                     read ("For singing you need a microphone and an audio interface (a sound card with a microphone input), and headphones, "
                           "so the band does not leak into the microphone. Choose the interface in Audio Setup first (lesson 1.2).", "id:btn.audioSetup"),
+                    read ("Only the laptop's own microphone for now? It works for ideas and practice: sit 20 to 30 cm from the laptop, switch off the fan and the air conditioner, "
+                          "and close the windows. Wear earphones if you can: the microphone hears the speakers and records the band again (an echo). "
+                          "After recording, right-click the recording: \"Remove the band that leaked in\", then \"Reduce background noise\", \"Normal\"."),
                     task ("Voices and guitars go on an audio track. \"+ Track\" and choose \"Audio track (vocals, guitar)\" at the bottom of the list.",
                           "+ Track", "studio", "Add an audio track.", [] (const Context& c) { return c.hasAudioTrack(); }),
                     task ("Right-click the new track's name and open \"Input\": choose the input your microphone is plugged into (for example \"Input 1\"). "

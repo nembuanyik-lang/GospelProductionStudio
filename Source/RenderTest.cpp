@@ -32,6 +32,8 @@
 #include "RhodesPlugin.h"
 #include "BassPlugin.h"
 #include "KeyChanges.h"
+#include "Denoise.h"
+#include "Leak.h"
 #include "SamplerPlugin.h"
 #include "RollTools.h"
 #include "Patterns.h"
@@ -1053,6 +1055,379 @@ namespace RenderTest
         //======================================================================
         //  Plan Step 19: harmony generator and choir stacks
         //======================================================================
+        //======================================================================
+        //  1.11: the band that leaked in (recorded with the laptop's speakers on)
+        //======================================================================
+        void leakTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "the band that leaked into a recording:" << std::endl;
+            const double sr = 44100.0;
+            const int len = (int) (10.0 * sr);
+            const double beat = 60.0 / 105.0;
+            auto tone = [] (double f, double t) { return std::sin (juce::MathConstants<double>::twoPi * f * t); };
+
+            // The band: chord pads, a bass line and a kick, as the speakers played it
+            juce::AudioBuffer<float> band (1, len);
+            for (int i = 0; i < len; ++i)
+            {
+                const double t = i / sr, inBeat = std::fmod (t, beat);
+                const int bar = (int) (t / (4 * beat)) % 4;
+                const double roots[] = { 130.81, 174.61, 196.0, 130.81 };
+                const double r = roots[bar];
+                double v = 0.12 * (tone (r * 2, t) + tone (r * 2.52, t) + tone (r * 3.0, t)) + 0.25 * tone (r / 2, t) * std::exp (-inBeat * 3.0);
+                v += 0.5 * tone (55.0 * std::exp (-inBeat * 20.0) + 45.0, t) * std::exp (-inBeat * 18.0);
+                band.setSample (0, i, (float) v);
+            }
+            // The voice: three phrases with gaps
+            juce::AudioBuffer<float> voice (1, len);
+            voice.clear();
+            double ph = 0.0;
+            for (int i = 0; i < len; ++i)
+            {
+                const double t = i / sr;
+                const bool singing = (t > 2.0 && t < 3.6) || (t > 4.2 && t < 5.8) || (t > 6.4 && t < 8.0);
+                const double f = 196.0 * std::pow (2.0, ((int) (t * 2.0) % 5) / 12.0) * (1.0 + 0.006 * tone (5.3, t));
+                ph += juce::MathConstants<double>::twoPi * f / sr;
+                if (! singing) continue;
+                double v = 0.0;
+                for (int h = 1; h <= 20; ++h) v += std::sin (ph * h) * (1.0 + 2.0 * std::exp (-std::pow ((f * h - 700.0) / 200.0, 2.0))) / h;
+                voice.setSample (0, i, (float) (0.12 * v));
+            }
+            // What the laptop microphone heard: the voice, plus the band from the speakers (thin, a little room, 137 ms late), plus hiss
+            const int lateBy = (int) (0.137 * sr);
+            auto withLeak = [&] (float leakGain)
+            {
+                juce::AudioBuffer<float> rec (1, len);
+                float lp = 0.0f, hp = 0.0f, hpIn = 0.0f;
+                const float lpA = 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * 5000.0f / (float) sr);
+                const float hpA = std::exp (-2.0f * juce::MathConstants<float>::pi * 300.0f / (float) sr);
+                juce::Random rng (5);
+                for (int i = 0; i < len; ++i)
+                {
+                    const int j = i - lateBy;
+                    float b = j >= 0 ? band.getSample (0, j) : 0.0f;
+                    const int k = j - (int) (0.019 * sr);
+                    if (k >= 0) b += 0.3f * band.getSample (0, k);                 // the room
+                    lp += lpA * (b - lp);
+                    hp = hpA * (hp + lp - hpIn); hpIn = lp;
+                    rec.setSample (0, i, voice.getSample (0, i) + leakGain * hp + 0.0008f * (rng.nextFloat() * 2.0f - 1.0f));
+                }
+                return rec;
+            };
+            auto db = [&] (const juce::AudioBuffer<float>& b, double from, double to)
+            {
+                double e = 0.0; int n = 0;
+                for (int i = (int) (from * sr); i < (int) (to * sr); ++i) { e += b.getSample (0, i) * b.getSample (0, i); ++n; }
+                return 10.0 * std::log10 (e / juce::jmax (1, n) + 1.0e-20);
+            };
+            auto errDb = [&] (const juce::AudioBuffer<float>& b)          // how far from the pure voice, where singing
+            {
+                double e = 0.0, v = 0.0;
+                for (int i = (int) (2.1 * sr); i < (int) (7.9 * sr); ++i)
+                {
+                    const double d = b.getSample (0, i) - voice.getSample (0, i);
+                    e += d * d; v += voice.getSample (0, i) * voice.getSample (0, i);
+                }
+                return 10.0 * std::log10 (v / juce::jmax (1.0e-20, e));
+            };
+
+            // 1. The band is found (and how late), and its copy is taken out; the voice stays
+            auto rec = withLeak (0.45f);
+            const auto rec0 = rec;
+            const auto res = Leak::removeKnown (rec, band, sr, 0.8f);
+            const auto leakDrop = (db (rec0, 0.5, 1.9) - db (rec, 0.5, 1.9) + db (rec0, 8.3, 9.6) - db (rec, 8.3, 9.6)) / 2.0;
+            const auto voiceBefore = errDb (rec0), voiceAfter = errDb (rec);
+            const auto voiceLevel = db (rec, 2.1, 7.9) - db (voice, 2.1, 7.9);
+            std::cout << "  found: " << (res.found ? "yes" : "no") << ", " << juce::roundToInt (res.delaySec * 1000.0) << " ms late (137); band "
+                      << juce::String (leakDrop, 1) << " dB lower where nobody sings (reported " << juce::String (res.loweredDb, 1) << "); voice clearer: "
+                      << juce::String (voiceBefore, 1) << " -> " << juce::String (voiceAfter, 1) << " dB, level " << juce::String (voiceLevel, 1) << " dB"
+                      << (res.found && std::abs (res.delaySec - 0.137) < 0.003 && leakDrop > 15.0 && voiceAfter > voiceBefore + 8.0 && std::abs (voiceLevel) < 2.5 ? "  ok" : "  FAILED") << std::endl;
+
+            // 2. Recorded with headphones (no band in it): nothing is found, nothing changes
+            auto clean = withLeak (0.0f);
+            const auto none = Leak::removeKnown (clean, band, sr, 0.8f);
+            std::cout << "  recorded with headphones: band found " << (none.found ? "yes" : "no") << (! none.found ? "  ok" : "  FAILED") << std::endl;
+
+            // 2b. Laptop speakers are recognised from the device names (Windows' usual names)
+            {
+                struct Case { const char* in; const char* out; bool risky; };
+                const Case cases[] = {
+                    { "Microphone Array (Realtek(R) Audio)", "Speakers (Realtek(R) Audio)", true },
+                    { "Microphone (Intel Smart Sound Technology)", "Speakers (Intel SST)", true },
+                    { "Microphone Array (Realtek(R) Audio)", "Headphones (Realtek(R) Audio)", false },
+                    { "Microphone (Scarlett Solo USB)", "Speakers (Scarlett Solo USB)", false },
+                    { "Focusrite USB ASIO", "Focusrite USB ASIO", false },
+                    { "Microphone (UMC202HD 192k)", "Speakers (UMC202HD 192k)", false },
+                    { "MacBook Pro Microphone", "MacBook Pro Speakers", true },
+                };
+                int right = 0;
+                for (auto& c : cases) right += StudioEngine::looksLikeLaptopSpeakers (c.in, c.out) == c.risky ? 1 : 0;
+                std::cout << "  laptop speakers recognised: " << right << "/" << (int) std::size (cases) << " device pairs" << (right == (int) std::size (cases) ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 3. In a song: the band on one track, the recording on another, both from 2 s; the clip then plays the cleaned copy
+            {
+                const auto bandFile = folder.getChildFile ("leak_band.wav"), recFile = folder.getChildFile ("leak_rec.wav");
+                for (auto [f, b] : { std::pair<juce::File, const juce::AudioBuffer<float>*> { bandFile, &band }, { recFile, &rec0 } })
+                {
+                    f.deleteFile();
+                    std::unique_ptr<juce::AudioFormatWriter> w (WavFiles::writer (f, sr, 1, 24).release());
+                    w->writeFromAudioSampleBuffer (*b, 0, len);
+                }
+                auto editFile = folder.getChildFile ("leak.tracktionedit");
+                editFile.deleteFile();
+                auto edit = te::createEmptyEdit (engine, editFile);
+                edit->editFileRetriever = [editFile] { return editFile; };
+                te::EditFileOperations (*edit).save (true, true, false);      // so the audio files are found next to it
+                edit->ensureNumberOfAudioTracks (2);
+                auto* bt = te::getAudioTracks (*edit)[0];
+                auto* vt = te::getAudioTracks (*edit)[1];
+                const te::ClipPosition at { { te::TimePosition::fromSeconds (2.0), te::TimeDuration::fromSeconds (10.0) }, te::TimeDuration() };
+                bt->insertWaveClip ("Band", bandFile, at, false);
+                auto vc = vt->insertWaveClip ("Lead", recFile, at, false);
+                auto* wc = dynamic_cast<te::WaveAudioClip*> (vc.get());
+                bool finished = false, ok = false;
+                juce::String report;
+                Leak::remove (*wc, [&] (bool good, const juce::String& r) { finished = true; ok = good; report = r; });
+                for (int k = 0; k < 600 && ! finished; ++k)
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+                double drop = 0.0;
+                const auto made = folder.getChildFile ("Cleaned").getChildFile ("leak_rec - no band.wav");
+                if (ok && made.existsAsFile())
+                {
+                    double r2 = sr;
+                    juce::AudioFormatManager fm; fm.registerBasicFormats();
+                    std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (made));
+                    juce::AudioBuffer<float> got (1, (int) rd->lengthInSamples);
+                    rd->read (&got, 0, got.getNumSamples(), 0, true, false);
+                    r2 = rd->sampleRate;
+                    juce::ignoreUnused (r2);
+                    drop = (db (rec0, 0.5, 1.9) - db (got, 0.5, 1.9) + db (rec0, 8.3, 9.6) - db (got, 8.3, 9.6)) / 2.0;
+                }
+                const bool playing = Leak::isRemoved (*wc) && wc->state.getProperty (te::IDs::source).toString().contains ("no band");
+                Leak::restore (*wc);
+                const bool back = ! Leak::isRemoved (*wc) && ! wc->state.getProperty (te::IDs::source).toString().contains ("no band");
+                std::cout << "  in a song: " << (finished ? (ok ? "done" : "refused") : "TIMED OUT") << ", band " << juce::String (drop, 1) << " dB lower, clip "
+                          << (playing ? "plays the cleaned copy" : "NOT changed") << ", back " << (back ? "ok" : "no") << "; says: " << report.upToFirstOccurrenceOf (".", true, false)
+                          << (ok && drop > 12.0 && playing && back ? "  ok" : "  FAILED") << std::endl;
+            }
+        }
+
+        //======================================================================
+        //  1.11: harmonies from a laptop-microphone recording
+        //  A legato male lead, a little sharp or flat on some notes, recorded
+        //  through a laptop mic: fan noise, mains hum, room echo, no low end.
+        //======================================================================
+        void harmonyLaptopTests (te::Engine& engine, const juce::File& folder)
+        {
+            juce::ignoreUnused (engine);
+            std::cout << "harmonies from a laptop recording:" << std::endl;
+            const double sr = 44100.0, noteSec = 0.5, lead = 0.5;
+            const int melody[] = { 60, 64, 62, 60, 59, 60, 64, 67, 65, 64, 62, 60 };
+            const int roots[]  = {  0,  0,  7,  0,  7,  0,  0,  0,  5,  0,  7,  0 };
+            const float offCents[] = { 30, -35, 15, -45, 40, -20, 25, -30, 35, -40, 20, -25 };
+            const int count = 12;
+            const auto src = folder.getChildFile ("laptop_lead.wav");
+            const int len = (int) ((lead + count * noteSec + 0.8) * sr);
+            {
+                juce::AudioBuffer<float> b (1, len);
+                b.clear();
+                juce::Random rng (11);
+                double phase = 0.0;
+                const double startT = lead, endT = lead + count * noteSec;
+                for (int i = (int) (startT * sr); i < (int) (endT * sr); ++i)
+                {
+                    const double t = i / sr, local = t - startT;
+                    const int k = juce::jlimit (0, count - 1, (int) (local / noteSec));
+                    const double inNote = local - k * noteSec;
+                    double pitch = melody[k] + offCents[k] / 100.0;
+                    if (k > 0 && inNote < 0.06)                     // a legato glide from the last note
+                    {
+                        const double prev = melody[k - 1] + offCents[k - 1] / 100.0;
+                        pitch = prev + (pitch - prev) * (inNote / 0.06);
+                    }
+                    pitch += 0.35 * std::sin (2.0 * juce::MathConstants<double>::pi * 5.2 * t) * juce::jmin (1.0, inNote / 0.25);
+                    const double f = 440.0 * std::pow (2.0, (pitch - 69.0) / 12.0);
+                    phase += 2.0 * juce::MathConstants<double>::pi * f / sr;
+                    double v = 0.0;
+                    for (int h = 1; h <= 30 && f * h < 9000.0; ++h)
+                    {
+                        const double fh = f * h;
+                        const double formant = 1.0 + 3.0 * std::exp (-std::pow ((fh - 600.0) / 160.0, 2.0)) + 2.5 * std::exp (-std::pow ((fh - 1100.0) / 220.0, 2.0))
+                                               + 1.2 * std::exp (-std::pow ((fh - 2600.0) / 300.0, 2.0));
+                        v += std::sin (phase * h) * formant / h;
+                    }
+                    const double env = juce::jmin (1.0, local / 0.04) * juce::jmin (1.0, (endT - t) / 0.08);
+                    b.addSample (0, i, (float) (0.10 * v * env));
+                }
+                // The room: two short echoes
+                for (int i = len - 1; i >= 0; --i)
+                {
+                    float add = 0.0f;
+                    for (auto [ms, g] : { std::pair<double, float> { 23.0, 0.30f }, { 41.0, 0.22f }, { 67.0, 0.15f } })
+                    {
+                        const int j = i - (int) (ms * sr / 1000.0);
+                        if (j >= 0) add += g * b.getSample (0, j);
+                    }
+                    b.addSample (0, i, add);
+                }
+                // Fan noise (soft, rumbly) and mains hum, then a laptop mic: nothing under ~180 Hz
+                float pink = 0.0f, hp = 0.0f, hpIn = 0.0f;
+                const float hpA = std::exp (-2.0f * juce::MathConstants<float>::pi * 180.0f / (float) sr);
+                for (int i = 0; i < len; ++i)
+                {
+                    const double t = i / sr;
+                    pink = 0.97f * pink + 0.03f * (rng.nextFloat() * 2.0f - 1.0f);
+                    const float hum = (float) (0.006 * std::sin (2.0 * juce::MathConstants<double>::pi * 50.0 * t) + 0.004 * std::sin (2.0 * juce::MathConstants<double>::pi * 150.0 * t)
+                                               + 0.002 * std::sin (2.0 * juce::MathConstants<double>::pi * 250.0 * t));
+                    const float x = b.getSample (0, i) + 0.05f * pink + 0.004f * (rng.nextFloat() * 2.0f - 1.0f) + hum;
+                    hp = hpA * (hp + x - hpIn); hpIn = x;
+                    b.setSample (0, i, hp);
+                }
+                src.deleteFile();
+                std::unique_ptr<juce::AudioFormatWriter> w (WavFiles::writer (src, sr, 1, 24).release());
+                w->writeFromAudioSampleBuffer (b, 0, len);
+            }
+
+            Harmony::Context ctx;
+            ctx.key = Theory::Key();      // C major
+            Harmony::Melody truth;
+            for (int k = 0; k < count; ++k)
+            {
+                Harmony::ChordSpan c;
+                c.start = lead + k * noteSec; c.end = c.start + noteSec;
+                c.upper = { roots[k], (roots[k] + 4) % 12, (roots[k] + 7) % 12 };
+                c.bass = roots[k];
+                ctx.chords.push_back (c);
+                Harmony::Note n; n.start = c.start; n.end = c.end; n.note = melody[k]; n.sung = (float) melody[k];
+                truth.notes.push_back (n);
+            }
+
+            auto readFile = [] (const juce::File& f, double& rate)
+            {
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (f));
+                juce::AudioBuffer<float> bb ((int) rd->numChannels, (int) rd->lengthInSamples);
+                rd->read (&bb, 0, bb.getNumSamples(), 0, true, true);
+                rate = rd->sampleRate;
+                return bb;
+            };
+            auto pitchNear = [] (const Harmony::Melody& m, double mid)
+            {
+                std::vector<float> v;
+                for (size_t fr = 0; fr < m.pitch.size(); ++fr)
+                {
+                    const auto t = m.firstFrameSec + (double) fr * m.frameSec;
+                    if (std::abs (t - mid) < 0.12 && m.pitch[fr] > 0.0f) v.push_back (m.pitch[fr]);
+                }
+                if (v.empty()) return 0.0f;
+                std::nth_element (v.begin(), v.begin() + (long) v.size() / 2, v.end());
+                return v[v.size() / 2];
+            };
+            auto voicedRms = [&] (const juce::AudioBuffer<float>& bb)
+            {
+                double e = 0.0; int n = 0;
+                for (int c = 0; c < bb.getNumChannels(); ++c)
+                    for (int i = (int) ((lead + 0.1) * sr); i < (int) ((lead + count * noteSec - 0.1) * sr) && i < bb.getNumSamples(); ++i) { e += bb.getSample (c, i) * bb.getSample (c, i); ++n; }
+                return 10.0 * std::log10 (e / juce::jmax (1, n) + 1.0e-20);
+            };
+
+            // 1. The sung notes are found (the note that was meant), fitted to the chords
+            const auto found = Harmony::fitToSong (Harmony::findMelody (src), ctx);
+            int rightNotes = 0;
+            for (int k = 0; k < count; ++k)
+            {
+                const double mid = lead + (k + 0.6) * noteSec;
+                for (auto& n : found.notes)
+                    if (n.start <= mid && n.end >= mid && n.note == melody[k]) { ++rightNotes; break; }
+            }
+            if (juce::SystemStats::getEnvironmentVariable ("GPS_DEBUG_LAPTOP", {}).isNotEmpty())
+                for (auto& n : found.notes) std::cout << "    found " << juce::String (n.start, 2) << "-" << juce::String (n.end, 2) << " sung " << juce::String (n.sung, 2) << " note " << n.note << std::endl;
+            std::cout << "  notes found: " << found.notes.size() << " pieces, " << rightNotes << "/" << count << " notes right" << (rightNotes >= count - 1 ? "  ok" : "  FAILED") << std::endl;
+
+            // 2. Each harmony part lands on its note (within a quarter of a semitone), and is heard
+            double leadRate = sr;
+            const auto leadBuf = readFile (src, leadRate);
+            const auto leadDb = voicedRms (leadBuf);
+            for (int part : { 0, 1, 2, 4, 5 })
+            {
+                const auto dest = folder.getChildFile ("laptop_part" + juce::String (part) + ".wav");
+                Harmony::renderPart (src, found, ctx, part, 2, 0.5f, dest, {}, {});
+                double rate = sr;
+                const auto bb = readFile (dest, rate);
+                const auto got = Harmony::findMelody (bb, rate);
+                const auto want = Harmony::planPart (part, truth, ctx);
+                int inTune = 0;
+                double worst = 0.0;
+                for (int k = 0; k < count; ++k)
+                {
+                    const auto p = pitchNear (got, lead + (k + 0.6) * noteSec);
+                    // the harmony is placed exactly on its note (the lead's own error is not copied)
+                    const double cents = p > 0.0f ? std::abs (p - want[(size_t) k]) * 100.0 : 999.0;
+                    if (juce::SystemStats::getEnvironmentVariable ("GPS_DEBUG_LAPTOP", {}).isNotEmpty())
+                        std::cout << "    note " << k << ": want " << want[(size_t) k] << " got " << juce::String (p, 2) << std::endl;
+                    if (cents <= 30.0) ++inTune;
+                    worst = juce::jmax (worst, cents);
+                }
+                const auto level = voicedRms (bb) + Harmony::parts()[(size_t) part].levelDb - leadDb;
+                std::cout << "  " << Harmony::parts()[(size_t) part].name << ": " << inTune << "/" << count << " notes in tune (worst " << juce::roundToInt (worst)
+                          << " cents), level " << juce::String (level, 1) << " dB against the lead"
+                          << (inTune >= count - 1 && level > -6.0 ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 3. Reduce background noise: the noise between phrases drops a lot, the voice keeps its level
+            {
+                const auto cleanF = folder.getChildFile ("laptop_clean.wav");
+                juce::String problem;
+                const bool ok = Denoise::cleanFile (src, cleanF, 0.7f, problem);
+                double rate = sr;
+                const auto before = readFile (src, rate), after = readFile (cleanF, rate);
+                auto rmsDbOf = [&] (const juce::AudioBuffer<float>& bb, double from, double to)
+                {
+                    double e = 0.0; int n = 0;
+                    for (int i = (int) (from * sr); i < (int) (to * sr) && i < bb.getNumSamples(); ++i) { e += bb.getSample (0, i) * bb.getSample (0, i); ++n; }
+                    return 10.0 * std::log10 (e / juce::jmax (1, n) + 1.0e-20);
+                };
+                const double tailFrom = lead + count * noteSec + 0.25, tailTo = tailFrom + 0.5;
+                const auto noiseDrop = rmsDbOf (before, 0.05, 0.45) - rmsDbOf (after, 0.05, 0.45);
+                const auto tailDrop = rmsDbOf (before, tailFrom, tailTo) - rmsDbOf (after, tailFrom, tailTo);
+                const auto voiceChange = voicedRms (after) - voicedRms (before);
+                const auto snr = Denoise::voiceOverNoiseDb (before, sr);
+                std::cout << "  reduce background noise: noise " << juce::String (noiseDrop, 1) << " dB lower (end: " << juce::String (tailDrop, 1)
+                          << "), voice " << juce::String (voiceChange, 1) << " dB; noise was " << juce::roundToInt (snr) << " dB under the voice"
+                          << (ok && noiseDrop > 10.0 && tailDrop > 10.0 && std::abs (voiceChange) < 2.0 ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 4. On a recording in a song: the clip plays the cleaned copy; "back to the original" and Undo restore it
+            {
+                auto editFile = folder.getChildFile ("denoise.tracktionedit");
+                editFile.deleteFile();
+                auto edit = te::createEmptyEdit (engine, editFile);
+                edit->editFileRetriever = [editFile] { return editFile; };
+                edit->ensureNumberOfAudioTracks (1);
+                auto* t = te::getAudioTracks (*edit)[0];
+                auto clipRef = t->insertWaveClip ("Lead", src, { { te::TimePosition(), te::TimeDuration::fromSeconds (5.0) }, te::TimeDuration() }, false);
+                auto* wc = dynamic_cast<te::WaveAudioClip*> (clipRef.get());
+                juce::String report;
+                if (wc != nullptr && juce::SystemStats::getEnvironmentVariable ("GPS_DEBUG_LAPTOP", {}).isNotEmpty())
+                    std::cout << "    clip file: [" << wc->getOriginalFile().getFullPathName() << "] ref [" << wc->getSourceFileReference().getFile().getFullPathName()
+                              << "] src [" << src.getFullPathName() << "] exists " << (int) src.existsAsFile() << std::endl;
+                edit->getUndoManager().beginNewTransaction();
+                const bool ok = wc != nullptr && Denoise::apply (*wc, 0.7f, report);
+                auto playing = [&] { return wc->state.getProperty (te::IDs::source).toString(); };
+                const bool cleaned = ok && Denoise::isCleaned (*wc) && playing().contains ("Cleaned") && folder.getChildFile ("Cleaned").getNumberOfChildFiles (juce::File::findFiles) > 0;
+                Denoise::remove (*wc);
+                const bool back = ! Denoise::isCleaned (*wc) && ! playing().contains ("Cleaned") && playing().contains ("laptop_lead");
+                edit->getUndoManager().beginNewTransaction();
+                Denoise::apply (*wc, 0.7f, report);
+                edit->getUndoManager().undo();
+                const bool undone = ! Denoise::isCleaned (*wc);
+                std::cout << "  on a clip: cleaned copy " << (cleaned ? "playing" : "NOT playing") << ", back to the original " << (back ? "ok" : "no")
+                          << ", undo " << (undone ? "ok" : "no") << ", says: " << report.upToFirstOccurrenceOf ("\n", false, false)
+                          << (cleaned && back && undone ? "  ok" : "  FAILED") << std::endl;
+            }
+        }
+
         void harmonyTests (te::Engine& engine, const juce::File& folder)
         {
             std::cout << "harmony and choir:" << std::endl;
@@ -5278,6 +5653,18 @@ namespace RenderTest
             return true;
         }
 
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_LAPTOP", {}).isNotEmpty())
+        {
+            harmonyLaptopTests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_LEAK", {}).isNotEmpty())
+        {
+            leakTests (engine, folder);
+            return true;
+        }
+
         if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_HARMONY", {}).isNotEmpty())
         {
             harmonyTests (engine, folder);
@@ -5335,6 +5722,8 @@ namespace RenderTest
         deEsserTests (engine, folder);
         timingTests (engine, folder);
         harmonyTests (engine, folder);
+        harmonyLaptopTests (engine, folder);
+        leakTests (engine, folder);
         backingTests (engine, folder);
         bandControlTests (engine, folder);
         rollToolsTests();

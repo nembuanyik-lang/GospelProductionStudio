@@ -75,6 +75,11 @@ namespace Harmony
         std::vector<ChordSpan> chords;   // empty: harmonies follow the key
     };
 
+    // The melody fitted to the song: a note held across a chord change is split in two, and a note sung
+    // between two notes counts as the one that belongs to the chord (then the key)
+    Melody fitToSong (const Melody&, const Context&);
+    int meantNote (float sung, const ChordSpan* chord, const Theory::Key&);
+
     // The harmony note for one melody note (pure music theory, used by the tests too).
     // 'previous' is this part's previous note (0 = none), for smooth bass lines.
     int harmonyNote (int part, int melody, const ChordSpan* chord, const Theory::Key&, int previous);

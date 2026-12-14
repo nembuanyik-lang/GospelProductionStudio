@@ -20,6 +20,8 @@
 #include "Timeline.h"
 #include "Dialogs.h"
 #include "KeyChanges.h"
+#include "Denoise.h"
+#include "Leak.h"
 
 static void addKeyChangeMenu (juce::PopupMenu&, TimelineView&, double beat, int firstId);
 static bool handleKeyChangeMenu (int result, int firstId, TimelineView&, double beat);
@@ -1003,7 +1005,19 @@ TrackHeader::TrackHeader (TimelineView& o, te::Track& t)
                     }
                     eng.setTrackInput (*audioTrack, chosen);
                 }
-                eng.setAudioArmed (*audioTrack, ! eng.isAudioArmed (*audioTrack));
+                const bool arming = ! eng.isAudioArmed (*audioTrack);
+                eng.setAudioArmed (*audioTrack, arming);
+                static bool told = false;                       // once each time the app runs
+                if (arming && ! told && eng.usingLaptopMicAndSpeakers())
+                {
+                    told = true;
+                    Dialogs::message (&owner, "Laptop microphone and speakers",
+                        "It looks like the band plays from the laptop's own speakers while you record.\n\n"
+                        "So that it cannot howl, the app will not play your voice back through the speakers while you record.\n\n"
+                        "The microphone still hears the band from the speakers, so the band is recorded a second time and sounds like an echo. "
+                        "Best: plug in headphones or earphones. Otherwise keep the band quiet while you sing, and afterwards right-click the recording, "
+                        "\"Remove the band that leaked in\".\n\nWearing headphones already? Right-click the track's name, Monitoring, Auto, to hear yourself again.", juce::MessageBoxIconType::NoIcon);
+                }
             }
             owner.refreshAll();
         };
@@ -2320,6 +2334,23 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
         }
         menu.addSeparator();
 
+        {
+            juce::PopupMenu clean;
+            clean.addItem (990, "Gentle (keeps every breath)");
+            clean.addItem (991, "Normal (laptop microphone, a fan in the room)");
+            clean.addItem (992, "Strong (a very noisy room)");
+            if (Denoise::isCleaned (*wc))
+            {
+                clean.addSeparator();
+                clean.addItem (993, "Back to the original recording");
+            }
+            // A loop that follows the tempo is remade from its own file: clean recordings, not loops
+            menu.addSubMenu (juce::String ("Reduce background noise") + (Denoise::isCleaned (*wc) ? "   [on]" : ""), clean, ! Loops::isFollowing (*wc));
+        }
+        if (Leak::isRemoved (*wc))
+            menu.addItem (995, "Back to the recording with the band in it");
+        else
+            menu.addItem (994, "Remove the band that leaked in (recorded without headphones)", ! Loops::isFollowing (*wc));
         menu.addItem (24, juce::String ("Timing correction (line up to the beat)...") + (Timing::isCorrected (*wc) ? "   [on]" : ""));
         {
             const auto made = Harmony::findHarmonyTracks (*wc).size();
@@ -2431,6 +2462,51 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
                 AudioEdit::normalise (*ac);
                 safe->refreshAll();
             }
+        }
+        else if (result == 994 || result == 995)
+        {
+            auto* wc = dynamic_cast<te::WaveAudioClip*> (clipPtr.get());
+            if (wc == nullptr) return;
+            if (result == 995)
+            {
+                safe->beginUndoStep();
+                Leak::restore (*wc);
+                safe->refreshAll();
+                return;
+            }
+            Leak::remove (*wc, [safe, clipPtr] (bool ok, const juce::String& report)
+            {
+                if (safe == nullptr) return;
+                safe->refreshAll();
+                juce::String text = report;
+                if (ok)
+                    if (auto* c = dynamic_cast<te::WaveAudioClip*> (clipPtr.get()); c != nullptr && ! Harmony::findHarmonyTracks (*c).isEmpty())
+                        text << "\n\nThis recording has harmonies: make them again so they are made from the clean voice.";
+                Dialogs::message (safe.getComponent(), "Remove the band that leaked in", text, juce::MessageBoxIconType::NoIcon);
+            });
+        }
+        else if (result >= 990 && result <= 993)
+        {
+            auto* wc = dynamic_cast<te::WaveAudioClip*> (clipPtr.get());
+            if (wc == nullptr) return;
+            safe->beginUndoStep();
+            juce::String report;
+            if (result == 993)
+            {
+                Denoise::remove (*wc);
+                report = "The clip plays the original recording again.";
+            }
+            else
+            {
+                const float strengths[] = { 0.45f, 0.7f, 1.0f };
+                juce::MouseCursor::showWaitCursor();
+                const bool ok = Denoise::apply (*wc, strengths[result - 990], report);
+                juce::MouseCursor::hideWaitCursor();
+                if (ok && ! Harmony::findHarmonyTracks (*wc).isEmpty())
+                    report << "\n\nThis recording has harmonies: make them again (right-click > Harmony and choir stacks) so they use the cleaner voice.";
+            }
+            safe->refreshAll();
+            Dialogs::message (safe.getComponent(), "Reduce background noise", report, juce::MessageBoxIconType::NoIcon);
         }
         else if (result == 24)
         {

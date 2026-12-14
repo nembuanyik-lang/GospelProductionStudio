@@ -1495,9 +1495,38 @@ bool StudioEngine::isAudioArmed (te::AudioTrack& track) const
 
 void StudioEngine::setAudioArmed (te::AudioTrack& track, bool armed)
 {
+    if (armed && usingLaptopMicAndSpeakers() && getMonitorMode (track) != te::InputDevice::MonitorMode::off)
+        setMonitorMode (track, te::InputDevice::MonitorMode::off);
+
     if (auto* d = getTrackInput (track))
         if (auto* inst = findInstance (*d))
             inst->setRecordingEnabled (track.itemID, armed);
+}
+
+bool StudioEngine::usingLaptopMicAndSpeakers() const
+{
+    auto& dm = engine.getDeviceManager().deviceManager;
+    const auto setup = dm.getAudioDeviceSetup();
+    auto in = setup.inputDeviceName, out = setup.outputDeviceName;
+    if (auto* dev = dm.getCurrentAudioDevice(); dev != nullptr && in.isEmpty() && out.isEmpty())
+        in = out = dev->getName();                  // one device for both (ASIO, Mac)
+    return looksLikeLaptopSpeakers (in, out);
+}
+
+bool StudioEngine::looksLikeLaptopSpeakers (const juce::String& in, const juce::String& out)
+{
+    auto has = [] (const juce::String& s, std::initializer_list<const char*> words)
+    {
+        for (auto* w : words) if (s.containsIgnoreCase (w)) return true;
+        return false;
+    };
+    juce::ignoreUnused (in);
+    // Headphones on the laptop's jack, or an audio interface (Windows names its output "Speakers (...)" too): fine
+    if (has (out, { "headphone", "headset", "casque", "earphone", "ecouteur", "airpods", "buds", "usb", "focusrite", "scarlett", "behringer",
+                    "umc", "asio", "presonus", "steinberg", "audient", "m-audio", "motu", "zoom", "tascam", "yamaha", "roland", "bluetooth" }))
+        return false;
+    // The laptop's own sound chip playing out of its speakers
+    return has (out, { "realtek", "intel", "conexant", "smartaudio", "smartsound", "high definition audio", "internal", "built-in", "macbook" });
 }
 
 float StudioEngine::getTrackInputLevel (te::AudioTrack& track)
