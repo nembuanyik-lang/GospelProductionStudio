@@ -4,7 +4,7 @@
 # =============================================================================
 cmake_minimum_required(VERSION 3.22)
 
-project(GospelProductionStudio VERSION 1.20.0 LANGUAGES C CXX)
+project(GospelProductionStudio VERSION 1.21.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -54,7 +54,8 @@ juce_add_gui_app(GospelProductionStudio
 # The logo, built into the app (header and window icon)
 juce_add_binary_data(GpsBranding SOURCES
     Branding/logo-icon.svg
-    Branding/icon-256.png)
+    Branding/icon-256.png
+    Source/RemotePage.html)
 
 target_sources(GospelProductionStudio PRIVATE
     Source/Main.cpp
@@ -87,6 +88,9 @@ target_sources(GospelProductionStudio PRIVATE
     Source/Leak.cpp
     Source/Breaths.cpp
     Source/Backup.cpp
+    Source/Markers.cpp
+    Source/QrCode.cpp
+    Source/Remote.cpp
     Source/RoomReverbPlugin.cpp
     Source/SfzFiles.cpp
     Source/Arrange.cpp

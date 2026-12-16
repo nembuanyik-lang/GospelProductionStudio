@@ -70,6 +70,23 @@ Built along the way, outside the plan: the drum grid, My Sounds and loops that f
 
 ---
 
+## Phone remote test (1.21.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Click "Remote" > "Turn the phone remote on" | A QR code, an address and a 4-digit code appear; Windows asks to allow the app on the network: Allow |
+| 2 | Phone on the same Wi-Fi: scan the code, tap the link | The remote opens and connects (green dot) without typing the code |
+| 3 | Play tab: Play, then the section arrows | The laptop plays; it jumps to the next and previous section; bar, chord now and next follow |
+| 4 | Record tab: tap Lead Vocal, then Record, then Stop | The laptop records a take on that track |
+| 5 | Tap Marker while playing | A red flag appears on the laptop's ruler; it is in the phone's marker list |
+| 6 | Lyrics tab | The words of the current section are highlighted, A+ makes them bigger |
+| 7 | Mixer tab: move a slider, tap M | The track's volume and mute change on the laptop |
+| 8 | Songs tab: tap another song | It opens in the Studio |
+| 9 | "New code" in the Remote window | The phone must pair again with the new code |
+| 10 | Press M in the Studio; right-click the flag | A marker is added; "Delete this marker" removes it |
+
+---
+
 ## Repeat a section and backups test (1.20.0)
 
 | # | Test | Pass when |
