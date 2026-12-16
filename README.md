@@ -1,6 +1,6 @@
 # Gospel Production Studio
 
-**Current build: version 1.12.0.** Runs on Tracktion Engine. All 22 steps of the original plan are done; now working through the improvement plan (Steps 23 to 49) from the professional review.
+**Current build: version 1.19.0.** Runs on Tracktion Engine. All 22 steps of the original plan are done; now working through the improvement plan (Steps 23 to 49) from the professional review.
 
 Stage 0 set up the GitHub build and produced the first version of the studio: the **Studio Shell**. It opens with the professional interface, connects to your audio device, plays a test tone, and detects your keyboard (YPT-240), which you can then play.
 
@@ -67,6 +67,114 @@ From version 0.4.0 the app updates itself from your GitHub Releases:
 | 22. Chord detection, stem separation and the help assistant | **Done in 1.0.0**. The plan is complete |
 
 Built along the way, outside the plan: the drum grid, My Sounds and loops that follow the tempo. The older test sections below keep the numbers they were delivered with (for example "Step 16 test: Vocal tuning" is plan Step 13).
+
+---
+
+## Repeat a section and backups test (1.20.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Right-click the Chorus section name > "Repeat this section after itself" | A second Chorus follows the first, with its chords, band and recordings; the Bridge moves later |
+| 2 | Click a section name and press Ctrl+D | Same as test 1 (no empty copy on top of the next section any more) |
+| 3 | Ctrl+Z | The song is as before |
+| 4 | Song Library > Backup > Choose the backup folder > your USB drive | A message says how many songs were backed up; the drive has a "Gospel Production Studio backup" folder |
+| 5 | Change a song, wait about half a minute | "Last backup" time is updated |
+| 6 | Free SFZ instruments: open a song that used a downloaded piano | The piano still plays; downloads now live in AppData\Local\GospelProductionStudio\SFZ, not in Documents |
+
+---
+
+## Softer breaths test (1.19.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Right-click a vocal recording > "Soften the breaths" > Normal | A message says how many breaths were made 10 dB softer |
+| 2 | Play it | The breaths between lines are quieter; the singing and word endings sound the same |
+| 3 | "Soften the breaths" > Almost silent | Breaths nearly gone (from the recording, not softened twice) |
+| 4 | "Back to the breaths as recorded" | The original breaths are back |
+| 5 | Reduce background noise after softening | The menu no longer shows [on] for breaths; soften them again if you want |
+
+---
+
+## A more professional band test (1.18.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Your song, Band... > Make the band again | The parts are rewritten |
+| 2 | Listen to the piano across chord changes | The chords move smoothly; no chord suddenly jumps an octave up or down |
+| 3 | Listen to piano, organ and guitar together | Organ is a soft pad under the piano, guitar picks above it: clearer, less "noise" |
+| 4 | Where the singer rests (answers) | Short answers near the chords, not high runs at the top of the keyboard |
+| 5 | Drums | The groove feels relaxed; on Worship ballad the snare sits slightly behind the beat |
+
+---
+
+## Brass, strings and choir test (1.17.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Free SFZ instruments list > "Orchestra: brass, strings and choir" > "Download and install" | It counts to about 1350 MB, installs, then asks which instrument to put on the track |
+| 2 | Choose "Trumpets (short, punchy)" | The track is called "Trumpets (short, punchy)"; play hard: a bright, quick trumpet |
+| 3 | Another track: Change instrument | "Free instruments (installed)" lists the pianos you installed and the 11 orchestra instruments |
+| 4 | "String Section", hold a chord | Long, smooth strings |
+| 5 | "Choir (aahs)" | A choir singing "aah" |
+
+---
+
+## One-click free instruments test (1.16.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Right-click a track name > Change instrument > "Free SFZ instruments to download..." | Four pianos have "Download and install"; the orchestras have "Open its download page" |
+| 2 | "Download and install" next to Splendid Grand Piano | The button counts "... of about 76 MB"; then "Installing..." |
+| 3 | When it finishes | The piano is on the track (named "Splendid Grand Piano"), the Instrument window shows Ready |
+| 4 | Play softly and hard | Soft is gentle, hard is loud and bright |
+| 5 | Open the list again | Splendid shows "Installed: use it on this track" |
+| 6 | Turn off the internet and press "Download and install" on another | A clear message and "Try again" |
+| 7 | Headroom or Salamander | Before loading, the app says how much memory it needs and asks |
+
+---
+
+## Making room test (1.15.0): an intro before the song, a section in between
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | A song whose verse starts at bar 1: "+ Section" > "Intro with the chords of the end of the chorus" | A message says the song moved 4 bars later; a 4-bar Intro is in front with the chorus's last 4 chords |
+| 2 | Look at the verse and chorus | Their chords and sections are 4 bars later, unchanged |
+| 3 | Press Make the band, play from the start | The band plays the Intro, then the song as before |
+| 4 | Right-click the last Chorus > "Insert a section before this one" > Bridge | An 8-bar Bridge appears; the last Chorus moves 8 bars later |
+| 5 | Recordings and piano notes after the new section | They moved with their sections (still in time with the chords) |
+| 6 | Undo | The song is back as it was |
+| 7 | Learn, lesson 4.1 | It explains making room |
+
+---
+
+## SFZ instruments test (1.14.0): your own downloads
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Right-click a track name > Change instrument > "Free SFZ instruments to download..." | A list of 7 free instruments with sizes and licences; "Open its download page" opens the browser |
+| 2 | Download Splendid Grand Piano, unzip it all into Documents\SFZ | A folder with a .sfz file and its samples |
+| 3 | Change instrument > "Load an SFZ instrument...", choose the .sfz | The track is called "Splendid Grand Piano"; the Instrument window shows "Loading samples... %" then "Ready" |
+| 4 | Play softly, then hard | Soft is gentle, hard is bright and loud (different recordings) |
+| 5 | Close and reopen the song | The track still plays the same instrument |
+| 6 | Change instrument on another track | "Splendid Grand Piano" is in the list under "SFZ instruments (your downloads)" |
+| 7 | Rename the SFZ folder, reopen the song | The Instrument window says the file is not where it was; the track plays Studio Keys |
+| 8 | Load a very large SFZ (for example Salamander) | A question says how much memory it needs before loading |
+| 9 | Learn, lesson 11.16 | It explains SFZ instruments |
+
+---
+
+## Room reverb test (1.13.0): real rooms
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Open a song made before 1.13, open the Mixer, double-click the effect on "Reverb (shared)" | It is "Room reverb", set to Church; the song still has its reverb |
+| 2 | Turn up the lead vocal's Reverb send, play | The voice sounds like it is in a church: warm, no metallic ring |
+| 3 | Presets: Studio room, then Cathedral | Studio room is short and close; Cathedral rings for several seconds |
+| 4 | Length to 0.5, then 2 | The tail gets shorter, then much longer |
+| 5 | Width to 0 with headphones | The room sits in the middle; at 1 it is wide |
+| 6 | "Load a room recording..." and choose a WAV impulse response | The label shows its name; the song sounds in that room. "Built-in room" goes back |
+| 7 | On a track, Effects > add "Room reverb" | It starts as a Vocal plate, mixed under the dry sound |
+| 8 | Learn, lesson 11.15 | It explains the rooms |
 
 ---
 
