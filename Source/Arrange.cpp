@@ -1,4 +1,5 @@
 #include "Arrange.h"
+#include "Markers.h"
 #include "ChordTrack.h"
 
 namespace Arrange
@@ -45,6 +46,8 @@ void insertBeats (te::Edit& edit, double at, double beats)
         if (k.hasType (keyChangeId) && (double) k.getProperty (keyBeatId, 0.0) >= at - eps)
             k.setProperty (keyBeatId, (double) k.getProperty (keyBeatId) + beats, um);
     }
+
+    Markers::shiftFrom (edit, at, beats);
 
     // Everything on the timeline, moved by beats so tempo changes after the point stay right.
     auto& ts = edit.tempoSequence;

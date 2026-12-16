@@ -720,6 +720,17 @@ namespace Learn
                     read ("Licences: CC0 and public domain need nothing; CC BY means you name the creator in your song notes when you publish."),
                 } });
 
+                mod.lessons.push_back ({ "11.18", "The phone remote: record from the microphone stand",
+                    "When you sing, the laptop is often far away. Your phone becomes the remote: play, record, markers, and the chords and lyrics in big letters.", 6, "practice:studio",
+                {
+                    read ("Click \"Remote\" at the top, then \"Turn the phone remote on\". A QR code appears."),
+                    read ("Put the phone on the same Wi-Fi as the laptop (or turn on the laptop's hotspot), open the camera, point it at the code and tap the link. The first time, Windows asks to allow the app on the network: choose Allow."),
+                    read ("On the phone, open Record: tap the track to record on (for your voice, an audio track such as Lead Vocal), then the big Record button. Stop when the take is done."),
+                    read ("While you sing, tap \"Marker\" at a line you want to sing again. Red flags appear on the laptop's ruler; tap one in the phone's list to go back there."),
+                    read ("Lyrics shows the words of the section you are in, with the chord now and the next chord. A+ makes the words bigger."),
+                    read ("Mixer: turn the band down or the click up for your headphones, without walking to the laptop."),
+                } });
+
                 mod.lessons.push_back ({ "11.17", "Repeat a section and keep a backup",
                     "Two habits of a working producer: build the song by repeating sections, and never keep your only copy on one laptop.", 5, "practice:studio",
                 {

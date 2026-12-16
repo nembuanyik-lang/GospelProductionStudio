@@ -1,0 +1,70 @@
+#pragma once
+
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <tracktion_engine/tracktion_engine.h>
+
+class StudioEngine;
+class SongLibrary;
+namespace te = tracktion;
+
+//==============================================================================
+//  Phone remote (1.21). The app serves a small web page on the laptop's Wi-Fi;
+//  the phone scans a QR code, pairs with a 4-digit code, and controls the
+//  Studio: transport, recording, markers, chords and lyrics, mixer, songs.
+//  No internet, no app to install. Everything the phone asks is done on the
+//  message thread; the phone polls a small state every 300 ms.
+//==============================================================================
+class RemoteServer final : private juce::Thread,
+                           private juce::Timer
+{
+public:
+    RemoteServer (StudioEngine&, SongLibrary&);
+    ~RemoteServer() override;
+
+    bool start();                                   // false: no free port
+    void stop();
+    bool isOn() const                               { return listening.load(); }
+    int  getPort() const                            { return port; }
+    juce::String getPairingCode() const;
+    void newPairingCode();                          // also forgets paired phones
+    juce::StringArray getAddresses() const;         // the laptop's Wi-Fi addresses, best first
+    juce::String urlFor (const juce::String& address, bool withCode) const;
+    double secondsSincePhoneSeen() const;           // < 0: never
+    int  numPairedPhones() const;
+
+    std::function<void (const juce::String& songId)> onOpenSong;
+    std::function<void()> onChanged;                // the Studio should redraw (tracks, markers, transport)
+
+    // The phone's requests, for the tests too: method, path (with query), body
+    juce::String handle (const juce::String& method, const juce::String& path, const juce::String& body, int& status, juce::String& contentType);
+    void refreshNow();                              // rebuilds the state (message thread)
+
+    static void showWindow (RemoteServer&);
+    static juce::String commandFor (const juce::String& cmd, const juce::var& args);   // test helper: JSON body
+
+private:
+    void run() override;
+    void timerCallback() override;
+    void serve (std::unique_ptr<juce::StreamingSocket>);
+    void buildState();
+    void execute (const juce::String& cmd, const juce::var& args);
+    te::AudioTrack* findTrack (const juce::String& id) const;
+    bool tokenOk (const juce::String& token) const;
+    void saveTokens();
+
+    StudioEngine& engine;
+    SongLibrary& library;
+    std::unique_ptr<juce::StreamingSocket> listener;
+    juce::ThreadPool pool { 4 };
+    std::atomic<bool> listening { false };
+    std::shared_ptr<std::atomic<bool>> life = std::make_shared<std::atomic<bool>> (true);
+    int port = 0;
+
+    mutable juce::CriticalSection lock;
+    juce::String stateJson { "{}" }, lyricsJson { "[]" }, songsJson { "[]" }, pin;
+    juce::StringArray tokens;
+    int wrongTries = 0;
+    juce::uint32 lockedUntil = 0, lastSeen = 0, stateCounter = 0;
+    juce::String lyricsKey;
+    int lyricsVersion = 0;
+};

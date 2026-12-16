@@ -24,6 +24,7 @@ public:
     ~StudioPage() override;
 
     void openSong (const juce::String& songId);
+    void refreshAfterRemote();                     // the phone remote changed tracks, markers or the click
 
     // Steps 43-44
     void goBackToVersion (const SongSafety::Version&);

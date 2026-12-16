@@ -18,6 +18,7 @@
 #include "MySounds.h"
 #include "SamplerPlugin.h"
 #include "Timeline.h"
+#include "Markers.h"
 #include "SfzFiles.h"
 #include "Arrange.h"
 #include "Breaths.h"
@@ -752,6 +753,16 @@ bool TimelineView::keyPressed (const juce::KeyPress& key)
         refreshAll();
         return true;
     }
+    if (! cmd && c == 'm' && ! key.getModifiers().isAnyModifierKeyDown())
+    {
+        if (auto* ed = getEdit())
+        {
+            ed->getUndoManager().beginNewTransaction();
+            Markers::add (*ed, getPlayheadBeat());
+            refreshAll();
+        }
+        return true;
+    }
     if (cmd && (c == 'y'))   { if (auto* ed = getEdit()) ed->redo(); selectedClip = nullptr; refreshAll(); return true; }
     if (cmd && (c == 'd'))   { duplicateSelectedClip(); return true; }
     if (cmd && (c == 'c'))   { copySelectedClip(); return true; }
@@ -894,6 +905,26 @@ void TimelineRuler::paint (juce::Graphics& g)
         g.drawText (label, tag, juce::Justification::centred);
     }
 
+    // Markers (1.21): red flags, "redo this part"
+    {
+        int n = 0;
+        for (const auto& m : Markers::get (*ed))
+        {
+            ++n;
+            const auto x = owner.beatToX (m.beat);
+            if (x < -30.0f || x > getWidth()) continue;
+            const auto label = juce::String (n);
+            g.setColour (juce::Colour (0xffe0503c));
+            g.fillRect (x - 1.0f, 0.0f, 2.0f, (float) getHeight());
+            juce::Path flag;
+            flag.addRoundedRectangle (x + 1.0f, getHeight() * 0.5f - 15.0f, 16.0f, 13.0f, 2.0f);
+            g.fillPath (flag);
+            g.setColour (juce::Colours::white);
+            g.setFont (studioFont (10.0f, true));
+            g.drawText (label, juce::Rectangle<float> (x + 1.0f, getHeight() * 0.5f - 15.0f, 16.0f, 13.0f), juce::Justification::centred);
+        }
+    }
+
     // Playhead
     const auto px = owner.beatToX (owner.getPlayheadBeat());
     juce::Path tri;
@@ -911,6 +942,36 @@ void TimelineRuler::mouseDown (const juce::MouseEvent& e)
 
     const auto beat = owner.xToBeat ((float) e.x);
     dragStartBeat = beat;
+
+    // A marker flag: click jumps to it, right-click to delete
+    if (! isInLoopStrip (e.y))
+        for (const auto& m : Markers::get (*ed))
+        {
+            if (std::abs ((float) e.x - (owner.beatToX (m.beat) + 8.0f)) > 10.0f) continue;
+            if (e.mods.isPopupMenu())
+            {
+                juce::PopupMenu menu;
+                menu.addItem (1, "Delete this marker");
+                menu.addItem (2, "Delete all markers");
+                juce::Component::SafePointer<TimelineRuler> safe (this);
+                auto node = m.node;
+                menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safe, node] (int r)
+                {
+                    if (safe == nullptr || r == 0) return;
+                    if (auto* edit = safe->owner.getEdit())
+                    {
+                        edit->getUndoManager().beginNewTransaction();
+                        if (r == 1) Markers::remove (*edit, node); else Markers::clear (*edit);
+                    }
+                    safe->repaint();
+                });
+                drag = Drag::none;
+                return;
+            }
+            owner.getEngine().setPositionSeconds (owner.beatToTime (m.beat).inSeconds());
+            drag = Drag::none;
+            return;
+        }
 
     if (isInLoopStrip (e.y))
     {

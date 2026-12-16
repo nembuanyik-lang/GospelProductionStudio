@@ -716,6 +716,12 @@ bool StudioPage::handleShortcut (const juce::KeyPress& key)
 }
 
 //==============================================================================
+void StudioPage::refreshAfterRemote()
+{
+    timeline.refreshAll();
+    refreshMetronomeControls();
+}
+
 void StudioPage::timerCallback()
 {
     if (++autosaveTicks >= 300)      // every 10 seconds at 30 Hz

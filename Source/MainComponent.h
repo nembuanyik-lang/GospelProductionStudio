@@ -8,6 +8,7 @@
 #include "SongSafety.h"
 #include "LibraryPage.h"
 #include "StudioPage.h"
+#include "Remote.h"
 #include "Updater.h"
 #include "SoundLibrary.h"
 #include "PanelPage.h"
@@ -81,6 +82,7 @@ private:
     SongLibrary  songLibrary;
     LibraryPage  libraryPage { songLibrary, studio.getMemo() };
     StudioPage   studioPage  { studio, songLibrary };
+    RemoteServer remote      { studio, songLibrary };       // the phone remote (1.21)
     Page         page = Page::library;
 
     juce::MidiKeyboardComponent keyboard { studio.getKeyboardState(), juce::MidiKeyboardComponent::horizontalKeyboard };
@@ -94,6 +96,7 @@ private:
     juce::TextButton pluginsButton { "Plugins" };
     juce::TextButton helpButton { "Help" };
     juce::TextButton learnButton { "Learn" };
+    juce::TextButton remoteButton { "Remote" };
     juce::TextButton keyboardButton { "Hide keyboard" };
     bool compactLayout = false, keyboardShown = true;
 

@@ -39,6 +39,10 @@
 #include "Arrange.h"
 #include "Breaths.h"
 #include "Backup.h"
+#include "Remote.h"
+#include "Markers.h"
+#include "QrCode.h"
+#include "SongLibrary.h"
 #include "SamplerPlugin.h"
 #include "RollTools.h"
 #include "Patterns.h"
@@ -6585,6 +6589,219 @@ namespace RenderTest
         };
     }
 
+    //==========================================================================
+    //  1.21: the phone remote (a real StudioEngine, before the test engine exists)
+    //==========================================================================
+    void remoteTests (const juce::File& folder)
+    {
+        std::cout << "phone remote:" << std::endl;
+        const auto base = folder.getChildFile ("remote_lib");
+        base.deleteRecursively();
+        SongLibrary library (base.getChildFile ("Songs"));
+        const auto id = library.createSong();
+        Song song = *library.find (id);
+        song.title = "Here I Am to Worship";
+        song.key = "C major";
+        song.tempo = 120;
+        song.sections = { { "Verse", "Light of the world", 4 }, { "Chorus", "Here I am to worship", 4 }, { "Verse", "King of all days", 4 } };
+        library.update (song);
+
+        auto studio = std::make_unique<StudioEngine>();
+        studio->openSong (*library.find (id), library.getSongFolder (id).getChildFile ("project.tracktionedit"));
+        studio->ensureSections (*library.find (id));
+        auto* edit = studio->getEdit();
+        auto chord = [] (int root, const char* q) { Theory::Chord c; c.root = root; c.quality = q; return c; };
+        ChordTrack::add (*edit, chord (0, ""), 0, 8);
+        ChordTrack::add (*edit, chord (7, ""), 8, 8);
+        ChordTrack::add (*edit, chord (5, ""), 16, 16);
+        ChordTrack::add (*edit, chord (9, "m"), 32, 16);
+        studio->addTrack (false, "Lead vocal", juce::Colours::orange, nullptr);
+
+        RemoteServer server (*studio, library);
+        juce::String opened;
+        int changes = 0;
+        server.onOpenSong = [&opened] (const juce::String& s) { opened = s; };
+        server.onChanged  = [&changes] { ++changes; };
+        server.newPairingCode();
+        const bool started = server.start();
+        server.refreshNow();
+
+        int status = 0;
+        juce::String type;
+        auto call = [&] (const juce::String& method, const juce::String& path, const juce::String& body = {})
+        {
+            return server.handle (method, path, body, status, type);
+        };
+
+        // 1. The page and pairing
+        {
+            const auto page = call ("GET", "/");
+            const bool pageOk = status == 200 && type.startsWith ("text/html") && page.contains ("Studio Remote");
+            call ("GET", "/api/state");
+            const int noToken = status;
+            call ("POST", "/api/pair", "{\"code\":\"0000x\"}");
+            const int wrong = status;
+            const auto reply = juce::JSON::parse (call ("POST", "/api/pair", "{\"code\":\"" + server.getPairingCode() + "\"}"));
+            const auto token = reply.getProperty ("token", {}).toString();
+            const bool ok = started && server.getPort() >= 8765 && pageOk && noToken == 401 && wrong == 401 && status == 200 && token.length() == 32;
+            std::cout << "  on at port " << server.getPort() << "; page served; without pairing 401; wrong code 401; right code gives a key"
+                      << (ok ? "  ok" : "  FAILED") << std::endl;
+            juce::ignoreUnused (token);
+        }
+        const auto token = juce::JSON::parse (call ("POST", "/api/pair", "{\"code\":\"" + server.getPairingCode() + "\"}")).getProperty ("token", {}).toString();
+        auto state = [&] { return juce::JSON::parse (call ("GET", "/api/state?t=" + token)); };
+        auto cmd = [&] (const juce::String& c, juce::var args = juce::var (new juce::DynamicObject()))
+        {
+            auto body = juce::JSON::parse (RemoteServer::commandFor (c, args));
+            return juce::JSON::parse (call ("POST", "/api/cmd?t=" + token, juce::JSON::toString (body, true)));
+        };
+        auto arg = [] (const char* k, juce::var v) { auto o = juce::var (new juce::DynamicObject()); o.getDynamicObject()->setProperty (k, v); return o; };
+
+        // 2. What the phone shows
+        {
+            auto st = state();
+            const auto secs = st.getProperty ("sections", {});
+            const auto tracks = st.getProperty ("tracks", {});
+            const bool ok = st.getProperty ("song", {}).getProperty ("title", {}).toString() == "Here I Am to Worship"
+                         && secs.size() == 3 && secs[1].getProperty ("name", {}).toString() == "Chorus" && (int) st.getProperty ("section", -1) == 0
+                         && st.getProperty ("chord", {}).toString() == "C" && st.getProperty ("nextChord", {}).toString() == "G"
+                         && (int) st.getProperty ("beatsToNext", 0) == 8 && (int) st.getProperty ("bar", 0) == 1 && tracks.size() >= 2;
+            std::cout << "  state: \"" << st.getProperty ("song", {}).getProperty ("title", {}).toString() << "\", sections " << secs.size()
+                      << ", chord " << st.getProperty ("chord", {}).toString() << " then " << st.getProperty ("nextChord", {}).toString()
+                      << " in " << (int) st.getProperty ("beatsToNext", 0) << " beats, " << tracks.size() << " tracks" << (ok ? "  ok" : "  FAILED") << std::endl;
+        }
+
+        // 3. Sections: next, next, previous, jump
+        {
+            auto a = cmd ("next");
+            const int s1 = a.getProperty ("section", -1), bar1 = a.getProperty ("bar", 0);
+            const auto ch1 = a.getProperty ("chord", {}).toString();
+            auto b = cmd ("next");
+            const int s2 = b.getProperty ("section", -1);
+            auto c = cmd ("prev");
+            const int s3 = c.getProperty ("section", -1);
+            auto d = cmd ("section", arg ("i", 2));
+            const int s4 = d.getProperty ("section", -1);
+            cmd ("start");
+            const int s5 = state().getProperty ("section", -1);
+            const bool ok = s1 == 1 && bar1 == 5 && ch1 == "F" && s2 == 2 && s3 == 1 && s4 == 2 && s5 == 0;
+            std::cout << "  sections: next goes to " << s1 << " (bar " << bar1 << ", chord " << ch1 << "), next " << s2 << ", back " << s3
+                      << ", tap the third " << s4 << ", back to start " << s5 << (ok ? "  ok" : "  FAILED") << std::endl;
+        }
+
+        // 4. Markers, mixer, click, count-in, arming
+        {
+            cmd ("section", arg ("i", 1));
+            auto m = cmd ("marker");
+            const int marks = m.getProperty ("markers", {}).size();
+            const int markBar = marks > 0 ? (int) m.getProperty ("markers", {})[0].getProperty ("bar", 0) : 0;
+            const int onRuler = (int) Markers::get (*edit).size();
+            cmd ("start");
+            const int afterGo = cmd ("gotoMarker", arg ("i", 0)).getProperty ("bar", 0);
+            const int afterDelete = cmd ("deleteMarker", arg ("i", 0)).getProperty ("markers", {}).size();
+
+            auto st = state();
+            juce::String vocalId, keysId;
+            for (auto& t : *st.getProperty ("tracks", {}).getArray())
+                (t.getProperty ("instrument", false) ? keysId : vocalId) = t.getProperty ("id", {}).toString();
+            auto v = juce::var (new juce::DynamicObject());
+            v.getDynamicObject()->setProperty ("id", keysId);
+            v.getDynamicObject()->setProperty ("db", -12.0);
+            cmd ("vol", v);
+            cmd ("mute", arg ("id", keysId));
+            auto* keys = [&] { for (auto* t : te::getAudioTracks (*edit)) if (t->itemID.toString() == keysId) return t; return (te::AudioTrack*) nullptr; }();
+            const bool mixOk = keys != nullptr && std::abs (keys->getVolumePlugin()->getVolumeDb() + 12.0f) < 0.1f && keys->isMuted (false);
+            cmd ("mute", arg ("id", keysId));
+            const bool clickBefore = studio->isClickEnabled();
+            cmd ("click");
+            cmd ("clickVol", arg ("v", 0.25));
+            cmd ("countIn", arg ("i", 2));
+            const bool clickOk = studio->isClickEnabled() != clickBefore && std::abs (studio->getClickVolume() - 0.25f) < 0.01f && studio->getCountIn() == 2;
+            cmd ("arm", arg ("id", keysId));
+            // (Arming needs the keyboard input, which a test run without a sound card does not have)
+            int ourInputs = 0;
+            for (auto* in : edit->getAllInputDevices()) if (in->getInputDevice().getName().containsIgnoreCase ("screen")) ++ourInputs;
+            const bool armOk = studio->getArmedTrack() == keys || ourInputs == 0;
+            const bool ok = marks == 1 && markBar == 5 && onRuler == 1 && afterGo == 5 && afterDelete == 0 && mixOk && clickOk && armOk && changes > 5;
+            if (! ok) std::cout << "    marks " << marks << " bar " << markBar << " ruler " << onRuler << " go " << afterGo << " del " << afterDelete
+                                << " mix " << mixOk << " click " << clickOk << " arm " << armOk << " changes " << changes << std::endl;
+            std::cout << "  marker at bar " << markBar << " (on the ruler too), go to it, delete it; keys -12 dB and muted from the phone; click, click volume, count-in; record on Keys"
+                      << (ok ? "  ok" : "  FAILED") << std::endl;
+        }
+
+        // 5. Lyrics, songs, opening a song, undo
+        {
+            const auto lyr = juce::JSON::parse (call ("GET", "/api/lyrics?t=" + token));
+            const auto songs = juce::JSON::parse (call ("GET", "/api/songs?t=" + token));
+            cmd ("open", arg ("id", id));
+            cmd ("open", arg ("id", "no-such-song"));
+            const bool ok = lyr.size() == 3 && lyr[0].getProperty ("name", {}).toString() == "Verse 1" && lyr[1].getProperty ("name", {}).toString() == "Chorus"
+                         && lyr[2].getProperty ("text", {}).toString() == "King of all days"
+                         && songs.size() == 1 && songs[0].getProperty ("title", {}).toString() == "Here I Am to Worship" && opened == id;
+            std::cout << "  lyrics by section (Verse 1, Chorus, Verse 2), song list, open a song from the phone" << (ok ? "  ok" : "  FAILED") << std::endl;
+        }
+
+        // 6. Over the network, as the phone does it (the command waits for the app's main thread)
+        {
+            const auto port = server.getPort();
+            struct Client final : public juce::Thread
+            {
+                Client (int p, juce::String t) : juce::Thread ("remote test client"), port (p), token (std::move (t)) {}
+                juce::String request (const juce::String& head, const juce::String& body = {})
+                {
+                    juce::StreamingSocket s;
+                    if (! s.connect ("127.0.0.1", port, 2000)) return {};
+                    const auto msg = head + "\r\nHost: 127.0.0.1\r\nContent-Length: " + juce::String ((int) body.getNumBytesAsUTF8()) + "\r\n\r\n" + body;
+                    s.write (msg.toRawUTF8(), (int) msg.getNumBytesAsUTF8());
+                    juce::MemoryBlock got;
+                    char buf[4096];
+                    for (int i = 0; i < 100; ++i)
+                    {
+                        if (s.waitUntilReady (true, 100) <= 0) continue;
+                        const int n = s.read (buf, sizeof (buf), false);
+                        if (n <= 0) break;
+                        got.append (buf, (size_t) n);
+                    }
+                    return got.toString();
+                }
+                void run() override
+                {
+                    state = request ("GET /api/state?t=" + token + " HTTP/1.1");
+                    play = request ("POST /api/cmd?t=" + token + " HTTP/1.1", R"({"cmd":"play","args":{}})");
+                    stop = request ("POST /api/cmd?t=" + token + " HTTP/1.1", R"({"cmd":"stop","args":{}})");
+                    icon = request ("GET /icon.png HTTP/1.1");
+                    for (int i = 0; i < 6; ++i)
+                        lastPair = request ("POST /api/pair HTTP/1.1", R"({"code":"wrong"})");
+                }
+                int port;
+                juce::String token, state, play, stop, icon, lastPair;
+            } client (port, token);
+            client.startThread();
+            for (int i = 0; i < 300 && client.isThreadRunning(); ++i)
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            client.stopThread (2000);
+            const auto body = [] (const juce::String& r) { return juce::JSON::parse (r.fromFirstOccurrenceOf ("\r\n\r\n", false, false)); };
+            const bool ok = client.state.startsWith ("HTTP/1.1 200") && body (client.state).getProperty ("song", {}).isObject()
+                         && (bool) body (client.play).getProperty ("playing", false) && ! (bool) body (client.stop).getProperty ("playing", true)
+                         && client.icon.contains ("image/png") && client.lastPair.startsWith ("HTTP/1.1 429");
+            std::cout << "  over the network: state, play, stop, home-screen icon; too many wrong codes locked for half a minute"
+                      << (ok ? "  ok" : "  FAILED") << std::endl;
+        }
+
+        // 7. The QR code and turning it off
+        {
+            const auto url = server.urlFor ("192.168.137.1", true);
+            const auto qr = QrCode::make (url.toStdString());
+            server.stop();
+            juce::StreamingSocket s;
+            const bool closed = ! s.connect ("127.0.0.1", server.getPort(), 500);
+            const bool ok = url.endsWith ("/#p=" + server.getPairingCode()) && qr.size() == 29 && closed && ! server.isOn();
+            std::cout << "  QR code for " << url << " (" << (int) qr.size() << "x" << (int) qr.size() << "); turned off: the phone can no longer connect"
+                      << (ok ? "  ok" : "  FAILED") << std::endl;
+        }
+        studio->closeSong();
+    }
+
     int failuresInLastRun()     { return lastFailures; }
 
     bool runIfRequested (const juce::String& commandLine)
@@ -6599,6 +6816,21 @@ namespace RenderTest
         // To check that a failure shows as a red mark on GitHub: GPS_TEST_FAIL_ON_PURPOSE=1
         if (juce::SystemStats::getEnvironmentVariable ("GPS_TEST_FAIL_ON_PURPOSE", {}).isNotEmpty())
             std::cout << "deliberate failure (GPS_TEST_FAIL_ON_PURPOSE)  FAILED" << std::endl;
+
+        {
+            const char* only[] = { "GPS_BAND_REPORT", "GPS_LOAD_REPORT", "GPS_ONLY_AFRICA", "GPS_ONLY_ANALYSER", "GPS_ONLY_ARRANGE", "GPS_ONLY_BAND", "GPS_ONLY_BANDPRO",
+                "GPS_ONLY_BASS", "GPS_ONLY_BREATHS", "GPS_ONLY_BUSES", "GPS_ONLY_CLOSING", "GPS_ONLY_DEESS", "GPS_ONLY_DELAY", "GPS_ONLY_FEEL", "GPS_ONLY_FILES",
+                "GPS_ONLY_GUITAR", "GPS_ONLY_HARMONY", "GPS_ONLY_INSTALL", "GPS_ONLY_KEYCHANGE", "GPS_ONLY_KEYS", "GPS_ONLY_LAPTOP", "GPS_ONLY_LEAK", "GPS_ONLY_LEARN",
+                "GPS_ONLY_LIVELY", "GPS_ONLY_LOOPS", "GPS_ONLY_NAMES", "GPS_ONLY_PERC", "GPS_ONLY_PSALMIST", "GPS_ONLY_RELEASE", "GPS_ONLY_ROLL", "GPS_ONLY_ROOM",
+                "GPS_ONLY_SAFETY", "GPS_ONLY_SFZ", "GPS_ONLY_SILENT", "GPS_ONLY_STEP22", "GPS_ONLY_TEMPO", "GPS_ONLY_TIMING", "GPS_ONLY_V120", "GPS_ONLY_VOICE", "GPS_REAL_SFZ" };
+            bool otherOnly = false;
+            for (auto* n : only) otherOnly = otherOnly || juce::SystemStats::getEnvironmentVariable (n, {}).isNotEmpty();
+            const bool onlyRemote = juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_REMOTE", {}).isNotEmpty();
+            if (onlyRemote || ! otherOnly)
+                remoteTests (folder);
+            if (onlyRemote)
+                return true;
+        }
 
         te::Engine engine { "GospelProductionStudioRenderTest" };
         engine.getPluginManager().createBuiltInType<OrganPlugin>();

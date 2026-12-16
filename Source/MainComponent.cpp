@@ -70,6 +70,16 @@ MainComponent::MainComponent()
     learnButton.onClick = [this] { showCoursePage(); };
     addAndMakeVisible (learnButton);
 
+    // Phone remote (1.21)
+    remoteButton.setWantsKeyboardFocus (false);
+    remoteButton.setTooltip ("Control the Studio from your phone: play, record, markers, chords and lyrics, mixer");
+    remoteButton.onClick = [this] { RemoteServer::showWindow (remote); };
+    addAndMakeVisible (remoteButton);
+    remote.onOpenSong = [this] (const juce::String& id) { openSongInStudio (id); };
+    remote.onChanged  = [this] { studioPage.refreshAfterRemote(); };
+    if (StudioEngine::getSetting ("remoteOn", 0) != 0)
+        remote.start();
+
     // Names the Learn course uses to find these buttons
     libraryTab.setComponentID ("tab.library");
     studioTab.setComponentID ("tab.studio");
@@ -80,6 +90,7 @@ MainComponent::MainComponent()
     pluginsButton.setComponentID ("btn.plugins");
     helpButton.setComponentID ("btn.help");
     learnButton.setComponentID ("btn.learn");
+    remoteButton.setComponentID ("btn.remote");
     keyboardButton.setComponentID ("btn.keyboard");
 
     helpButton.setWantsKeyboardFocus (false);
@@ -197,6 +208,7 @@ void MainComponent::offerRecovery (const SongSafety::Session::Previous& p)
 MainComponent::~MainComponent()
 {
     stopTimer();
+    remote.stop();
     coach.reset();
     PluginHost::onOpenManagerRequest = nullptr;
     SoundLibrary::onOpenRequest = nullptr;
@@ -804,6 +816,8 @@ void MainComponent::resized()
     helpButton.setBounds (headerInner.removeFromRight (compactLayout ? 64 : 80));
     headerInner.removeFromRight (8);
     learnButton.setBounds (headerInner.removeFromRight (compactLayout ? 70 : 84));
+    headerInner.removeFromRight (8);
+    remoteButton.setBounds (headerInner.removeFromRight (compactLayout ? 80 : 96));
     headerInner.removeFromLeft (compactLayout ? 170 : 320);
     for (auto* tab : { &libraryTab, &studioTab, &engineTab })
     {
