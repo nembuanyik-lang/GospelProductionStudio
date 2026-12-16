@@ -34,6 +34,11 @@
 #include "KeyChanges.h"
 #include "Denoise.h"
 #include "Leak.h"
+#include "RoomReverbPlugin.h"
+#include "SfzFiles.h"
+#include "Arrange.h"
+#include "Breaths.h"
+#include "Backup.h"
 #include "SamplerPlugin.h"
 #include "RollTools.h"
 #include "Patterns.h"
@@ -75,7 +80,7 @@ namespace RenderTest
 
             // Wait for samples to load
             if (auto* s = dynamic_cast<SamplerPlugin*> (plugin.get()))
-                for (int i = 0; i < 300 && s->getStatus() == SamplerPlugin::Status::loading; ++i)
+                for (int i = 0; i < 3000 && s->getStatus() == SamplerPlugin::Status::loading; ++i)
                     juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
 
             auto clip = track->insertMIDIClip (te::TimeRange (te::TimePosition(), te::TimePosition::fromSeconds (seconds)), nullptr);
@@ -1055,6 +1060,1272 @@ namespace RenderTest
         //======================================================================
         //  Plan Step 19: harmony generator and choir stacks
         //======================================================================
+        //======================================================================
+        //  1.20: repeat a section, instruments out of Documents, backups
+        //======================================================================
+        void safetyTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "repeat a section, instrument folder, backups:" << std::endl;
+            // 1. Repeat the chorus: everything in it is played again, the rest moves later
+            {
+                auto editFile = folder.getChildFile ("repeat.tracktionedit");
+                editFile.deleteFile();
+                auto edit = te::createEmptyEdit (engine, editFile);
+                edit->editFileRetriever = [editFile] { return editFile; };
+                te::EditFileOperations (*edit).save (true, true, false);
+                auto& ts = edit->tempoSequence;
+                ts.getTempos()[0]->setBpm (90.0);
+                auto T = [&] (double b) { return ts.toTime (te::BeatPosition::fromBeats (b)); };
+                auto B = [&] (te::TimePosition t) { return ts.toBeats (t).inBeats(); };
+                auto* arr = edit->getArrangerTrack();
+                arr->insertNewClip (te::TrackItem::Type::arranger, "Verse", te::TimeRange (T (0), T (32)), nullptr);
+                auto chorusClip = arr->insertNewClip (te::TrackItem::Type::arranger, "Chorus", te::TimeRange (T (32), T (64)), nullptr);
+                arr->insertNewClip (te::TrackItem::Type::arranger, "Outro", te::TimeRange (T (64), T (80)), nullptr);
+                auto chordOf = [] (int root, const char* q) { Theory::Chord c; c.root = root; c.quality = q; return c; };
+                ChordTrack::add (*edit, chordOf (0, ""), 0, 32);
+                for (int i = 0; i < 8; ++i) ChordTrack::add (*edit, chordOf (i % 2 == 0 ? 5 : 7, ""), 32 + i * 4, 4);
+                ChordTrack::add (*edit, chordOf (0, ""), 64, 16);
+                KeyChanges::add (*edit, Theory::Key { 0, false }, 40.0, 2, false);
+                edit->ensureNumberOfAudioTracks (2);
+                auto* band = te::getAudioTracks (*edit)[0];
+                auto mclip = band->insertMIDIClip ("Band", te::TimeRange (T (0), T (80)), nullptr);
+                for (double nb : { 1.0, 33.0, 45.0, 65.0 })
+                    mclip->getSequence().addNote (60, te::BeatPosition::fromBeats (nb), te::BeatDuration::fromBeats (1), 100, 0, nullptr);
+                const auto wav = folder.getChildFile ("repeat_voice.wav");
+                {
+                    juce::AudioBuffer<float> b (1, 44100 * 6);
+                    for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (0, i, 0.3f * std::sin (i * 0.0627f));
+                    std::unique_ptr<juce::AudioFormatWriter> w (WavFiles::writer (wav, 44100.0, 1, 24).release());
+                    w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+                }
+                auto* voice = te::getAudioTracks (*edit)[1];
+                voice->insertWaveClip ("Lead", wav, { { T (36), T (44) - T (36) }, te::TimeDuration() }, false);
+                auto& vol = voice->getVolumePlugin()->volParam->getCurve();
+                vol.addPoint (T (50), 0.4f, 0.0f, nullptr);
+
+                edit->getUndoManager().beginNewTransaction();
+                auto* copy = Arrange::repeatSection (*edit, *chorusClip);
+
+                juce::String sections;
+                for (auto* c : arr->getClips())
+                    sections << c->getName() << " " << juce::roundToInt (B (c->getPosition().getStart())) << "-" << juce::roundToInt (B (c->getPosition().getEnd())) << ", ";
+                juce::String notes;
+                std::vector<double> nb;
+                for (auto* c : band->getClips())
+                    if (auto* m = dynamic_cast<te::MidiClip*> (c))
+                        for (auto* n : m->getSequence().getNotes())
+                        {
+                            const auto at = B (m->getPosition().getStart()) + n->getStartBeat().inBeats() - m->getOffsetInBeats().inBeats();
+                            if (at >= B (m->getPosition().getStart()) - 1.0e-6 && at < B (m->getPosition().getEnd()) - 1.0e-6)
+                                nb.push_back (at);
+                        }
+                std::sort (nb.begin(), nb.end());
+                for (auto x : nb) notes << juce::roundToInt (x) << " ";
+                juce::String voices;
+                for (auto* c : voice->getClips())
+                    voices << juce::roundToInt (B (c->getPosition().getStart())) << "-" << juce::roundToInt (B (c->getPosition().getEnd())) << " ";
+                int chordsInCopy = 0;
+                for (auto& e : ChordTrack::getEvents (*edit))
+                    if (e.start >= 64 - 1.0e-6 && e.start < 96 - 1.0e-6) ++chordsInCopy;
+                juce::String keyBeats;
+                for (auto& k : KeyChanges::get (*edit)) keyBeats << juce::roundToInt (k.beat) << " ";
+                juce::String volBeats;
+                for (int i = 0; i < vol.getNumPoints(); ++i) volBeats << juce::roundToInt (te::toBeats (vol.getPointPosition (i), ts).inBeats()) << " ";
+
+                const bool ok = copy != nullptr && sections == "Verse 0-32, Chorus 32-64, Outro 96-112, Chorus 64-96, "
+                                && notes.trim() == "1 33 45 65 77 97" && voices.trim() == "36-44 68-76" && chordsInCopy == 8
+                                && keyBeats.trim() == "40 72" && volBeats.trim() == "50 82";
+                std::cout << "  repeat the chorus: " << sections << "notes " << notes.trim() << ", voice " << voices.trim() << ", chords copied "
+                          << chordsInCopy << ", key changes " << keyBeats.trim() << ", volume moves " << volBeats.trim() << (ok ? "  ok" : "  FAILED") << std::endl;
+
+                edit->getUndoManager().undo();
+                int sectionsAfterUndo = arr->getClips().size();
+                std::cout << "  undo: " << sectionsAfterUndo << " sections, outro back at "
+                          << juce::roundToInt (B (arr->getClips().getLast()->getPosition().getStart()))
+                          << (sectionsAfterUndo == 3 ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 2. Downloaded instruments live outside Documents; songs pointing at the old place still find them
+            {
+                const auto root = SfzFiles::Installer::getRootFolder();
+                const auto docs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+                const auto f = root.getChildFile ("Resolve Test").getChildFile ("Piano.sfz");
+                f.getParentDirectory().createDirectory();
+                f.replaceWithText ("<region> sample=x.wav\n");
+                const auto oldPath = SfzFiles::Installer::getOldRootFolder().getChildFile ("Resolve Test").getChildFile ("Piano.sfz");
+                const bool ok = ! root.isAChildOf (docs) && SfzFiles::resolve (oldPath) == f && ! oldPath.existsAsFile();
+                std::cout << "  instruments now in " << root.getFullPathName() << " (not in Documents); an old song's path finds them"
+                          << (ok ? "  ok" : "  FAILED") << std::endl;
+                f.getParentDirectory().deleteRecursively();
+            }
+
+            // 3. Backups: copies a song, then only what changed; a missing USB drive is reported; nothing deleted
+            {
+                const auto songs = folder.getChildFile ("backup_songs");
+                const auto usb = folder.getChildFile ("backup_usb");
+                songs.deleteRecursively(); usb.deleteRecursively();
+                const auto song = songs.getChildFile ("a1b2c3d4-0000-1111");
+                song.getChildFile ("Recordings").createDirectory();
+                song.getChildFile ("song.json").replaceWithText ("{\"title\": \"Here I Am to Worship\"}");
+                song.getChildFile ("project.tracktionedit").replaceWithText ("<EDIT/>");
+                song.getChildFile ("Recordings/lead.wav").replaceWithText (juce::String::repeatedString ("x", 5000));
+                const int missing = Backup::backupSong (song, usb);
+                usb.createDirectory();
+                const int first = Backup::backupSong (song, usb);
+                const int again = Backup::backupSong (song, usb);
+                juce::Thread::sleep (1100);
+                song.getChildFile ("project.tracktionedit").replaceWithText ("<EDIT changed='1'/>");
+                const int changed = Backup::backupSong (song, usb);
+                song.getChildFile ("Recordings/lead.wav").deleteFile();
+                Backup::backupSong (song, usb);
+                const auto dest = Backup::destinationFor (usb, song);
+                const bool kept = dest.getChildFile ("Recordings/lead.wav").existsAsFile()
+                                  && dest.getChildFile ("project.tracktionedit").loadFileAsString().contains ("changed");
+                std::cout << "  backup: USB not plugged in " << missing << "; first time " << first << " files, again " << again << ", after a change " << changed
+                          << "; deleted on the laptop but kept in the backup: " << (kept ? "yes" : "no") << "; folder \"" << dest.getFileName() << "\""
+                          << (missing == -1 && first == 3 && again == 0 && changed == 1 && kept && dest.getFileName() == "Here I Am to Worship (a1b2c3d4)" ? "  ok" : "  FAILED") << std::endl;
+            }
+        }
+
+        //======================================================================
+        //  How heavy a full song is (GPS_LOAD_REPORT=1; GPS_LOAD_SFZ=piano.sfz optional)
+        //======================================================================
+        void loadReport (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "full song load:" << std::endl;
+            const double bpm = 75.0, sr = 44100.0;
+            auto editFile = folder.getChildFile ("load.tracktionedit");
+            editFile.deleteFile();
+            auto edit = te::createEmptyEdit (engine, editFile);
+            edit->editFileRetriever = [editFile] { return editFile; };
+            te::EditFileOperations (*edit).save (true, true, false);
+            edit->tempoSequence.getTempos()[0]->setBpm (bpm);
+            auto& ts = edit->tempoSequence;
+            auto chordOf = [] (int root, const char* q) { Theory::Chord c; c.root = root; c.quality = q; return c; };
+            // Intro, Verse, Chorus, Verse, Chorus, Bridge, Chorus, Chorus: 8 bars each = 64 bars = 3:25 at 75 BPM
+            const char* names[] = { "Intro", "Verse 1", "Chorus", "Verse 2", "Chorus", "Bridge", "Chorus", "Chorus" };
+            for (int sct = 0; sct < 8; ++sct)
+            {
+                const double b0 = sct * 32.0;
+                edit->getArrangerTrack()->insertNewClip (te::TrackItem::Type::arranger, names[sct],
+                    te::TimeRange (ts.toTime (te::BeatPosition::fromBeats (b0)), ts.toTime (te::BeatPosition::fromBeats (b0 + 32))), nullptr);
+                if (juce::String (names[sct]).startsWith ("Verse"))
+                    for (int rep = 0; rep < 2; ++rep)
+                    {
+                        const double b = b0 + rep * 16;
+                        ChordTrack::add (*edit, chordOf (0, ""), b, 2); ChordTrack::add (*edit, chordOf (7, ""), b + 2, 2); ChordTrack::add (*edit, chordOf (2, "m"), b + 4, 4);
+                        ChordTrack::add (*edit, chordOf (0, ""), b + 8, 2); ChordTrack::add (*edit, chordOf (7, ""), b + 10, 2); ChordTrack::add (*edit, chordOf (5, ""), b + 12, 4);
+                    }
+                else
+                    for (int i = 0; i < 8; ++i) ChordTrack::add (*edit, chordOf (i % 4 == 0 ? 0 : i % 4 == 1 ? 7 : i % 4 == 2 ? 9 : 5, i % 4 == 2 ? "m" : ""), b0 + i * 4, 4);
+            }
+            Mixing::prepareSong (*edit);
+            Backing::Settings set;
+            for (int i = 0; i < (int) Backing::styles().size(); ++i)
+                if (juce::String (Backing::styles()[(size_t) i].name) == "Worship ballad") set.style = i;
+            for (auto& pl : set.players) pl = true;
+            std::cout << "  band: " << Backing::apply (*edit, Theory::Key { 0, false }, 4.0, set).upToFirstOccurrenceOf ("\n", false, false) << std::endl;
+
+            // The real piano if given
+            const auto sfz = juce::SystemStats::getEnvironmentVariable ("GPS_LOAD_SFZ", {});
+            if (sfz.isNotEmpty())
+                if (auto* t = Backing::findTrackFor (*edit, Backing::keys))
+                    StudioEngine::setSfzInstrument (*t, juce::File (sfz));
+
+            // Three vocal tracks (lead and two harmonies), each with a vocal chain and the reverb send
+            const double songSec = ts.toTime (te::BeatPosition::fromBeats (256)).inSeconds();
+            const auto wav = folder.getChildFile ("load_vocal.wav");
+            {
+                juce::AudioBuffer<float> b (1, (int) (sr * songSec));
+                double ph = 0.0;
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                {
+                    const double t = i / sr;
+                    const bool sing = std::fmod (t, 4.0) < 3.2;
+                    ph += juce::MathConstants<double>::twoPi * 220.0 * std::pow (2.0, 0.2 / 12.0 * std::sin (t * 31.4)) / sr;
+                    double v = 0.0;
+                    for (int h = 1; h <= 6; ++h) v += std::sin (ph * h) / h;
+                    b.setSample (0, i, sing ? (float) (0.2 * v) : 0.0f);
+                }
+                std::unique_ptr<juce::AudioFormatWriter> w (WavFiles::writer (wav, sr, 1, 24).release());
+                w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            }
+            const int before = (int) te::getAudioTracks (*edit).size();
+            edit->ensureNumberOfAudioTracks (before + 3);
+            for (int v = 0; v < 3; ++v)
+            {
+                auto* t = te::getAudioTracks (*edit)[before + v];
+                t->setName (v == 0 ? "Lead" : "Harmony " + juce::String (v));
+                t->insertWaveClip ("Vocal", wav, { { te::TimePosition(), te::TimeDuration::fromSeconds (songSec) }, te::TimeDuration() }, false);
+                Mixing::applyVocalChain (*t, 0);
+                Mixing::setSendDb (*t, Mixing::reverbBus, -8.0f);
+            }
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            for (int i = 0; i < 3000; ++i)
+            {
+                bool loading = false;
+                for (auto* t : te::getAudioTracks (*edit))
+                    for (auto* pl : t->pluginList)
+                        if (auto* smp = dynamic_cast<SamplerPlugin*> (pl)) loading = loading || smp->getStatus() == SamplerPlugin::Status::loading;
+                if (! loading) break;
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            }
+
+            int tracks = 0, plugins = 0;
+            juce::String lineup;
+            for (auto* t : te::getAudioTracks (*edit))
+            {
+                ++tracks;
+                plugins += t->pluginList.size();
+                if (auto* ip = StudioEngine::getInstrumentPlugin (*t)) lineup << t->getName() << " = " << ip->getName() << "; ";
+            }
+            std::cout << "  " << tracks << " tracks, " << plugins << " plugins: " << lineup << std::endl;
+
+            const auto out = folder.getChildFile ("load_song.wav");
+            out.deleteFile();
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            te::Renderer::renderToFile ("load", out, *edit, { te::TimePosition(), te::TimePosition::fromSeconds (songSec) }, te::toBitSet (te::getAllTracks (*edit)), true, false, {}, false);
+            const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+            const double load = ms / (songSec * 1000.0) * 100.0;
+            std::cout << "  " << juce::roundToInt (songSec) << " s of song rendered in " << juce::String (ms / 1000.0, 1) << " s on one core of this machine: "
+                      << juce::String (load, 1) << " % of one core while playing" << std::endl;
+            // Memory in use by samples
+            std::cout << "  samples in memory: " << Sfz::Library::getInstance().getMemoryInUse() / (1024 * 1024) << " MB" << std::endl;
+        }
+
+        //======================================================================
+        //  1.19: softer breaths between the sung lines
+        //======================================================================
+        void breathTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "softer breaths:" << std::endl;
+            const double sr = 44100.0;
+            const int n = (int) (sr * 12.0);
+            juce::AudioBuffer<float> b (1, n);
+            b.clear();
+            juce::Random rnd (99);
+            // The room: a little hiss everywhere
+            for (int i = 0; i < n; ++i) b.setSample (0, i, (rnd.nextFloat() - 0.5f) * 0.0035f);
+            // Sung lines: a voice-like tone with vibrato, soft edges
+            const double notes[][2] = { { 0.5, 2.5 }, { 3.3, 5.3 }, { 6.1, 8.1 }, { 9.0, 11.0 } };
+            for (auto& nt : notes)
+            {
+                double ph = 0.0;
+                const int s0 = (int) (nt[0] * sr), s1 = (int) (nt[1] * sr);
+                for (int i = s0; i < s1; ++i)
+                {
+                    const double t = (i - s0) / sr;
+                    const double f = 220.0 * std::pow (2.0, 0.2 / 12.0 * std::sin (juce::MathConstants<double>::twoPi * 5.0 * t));
+                    ph += juce::MathConstants<double>::twoPi * f / sr;
+                    double v = 0.0;
+                    for (int h = 1; h <= 5; ++h) v += std::sin (ph * h) / h;
+                    const double edge = juce::jmin (1.0, juce::jmin ((i - s0) / (0.03 * sr), (s1 - i) / (0.03 * sr)));
+                    b.addSample (0, i, (float) (0.25 * v * edge));
+                }
+            }
+            // Breaths: airy noise between the lines, much quieter than the singing
+            auto airy = [&] (double from, double to, float amp, double lowHz, double highHz)
+            {
+                const int s0 = (int) (from * sr), s1 = (int) (to * sr);
+                const float a1 = (float) std::exp (-juce::MathConstants<double>::twoPi * highHz / sr);
+                const float a2 = (float) std::exp (-juce::MathConstants<double>::twoPi * lowHz / sr);
+                float l1 = 0.0f, l2 = 0.0f;
+                for (int i = s0; i < s1; ++i)
+                {
+                    const float w = rnd.nextFloat() * 2.0f - 1.0f;
+                    l1 = (1.0f - a1) * w + a1 * l1;           // under highHz
+                    l2 = (1.0f - a2) * l1 + a2 * l2;          // under lowHz
+                    const float band = l1 - l2;               // between lowHz and highHz
+                    const double edge = std::sin (juce::MathConstants<double>::pi * (i - s0) / (double) (s1 - s0));
+                    b.addSample (0, i, (float) (amp * band * edge));
+                }
+            };
+            const double breaths[][2] = { { 2.70, 3.12 }, { 5.48, 5.90 }, { 8.30, 8.72 } };
+            for (auto& br : breaths) airy (br[0], br[1], 0.10f, 400.0, 3000.0);
+            airy (8.88, 8.985, 0.35f, 4500.0, 15000.0);      // an "s" right before the last line
+
+            auto rmsDb = [&] (const juce::AudioBuffer<float>& x, double from, double to)
+            {
+                const int s0 = (int) (from * sr), cnt = (int) ((to - from) * sr);
+                return juce::Decibels::gainToDecibels (x.getRMSLevel (0, s0, cnt), -200.0f);
+            };
+            const auto found = Breaths::find (b, sr);
+            juce::AudioBuffer<float> after;
+            after.makeCopyOf (b);
+            const int count = Breaths::soften (after, sr, 10.0f);
+
+            double breathDrop = 0.0;
+            for (auto& br : breaths) breathDrop += (rmsDb (b, br[0] + 0.1, br[1] - 0.1) - rmsDb (after, br[0] + 0.1, br[1] - 0.1)) / 3.0;
+            double singChange = 0.0, tailChange = 0.0;
+            for (auto& nt : notes)
+            {
+                singChange = juce::jmax (singChange, (double) std::abs (rmsDb (b, nt[0] + 0.2, nt[1] - 0.2) - rmsDb (after, nt[0] + 0.2, nt[1] - 0.2)));
+                tailChange = juce::jmax (tailChange, (double) std::abs (rmsDb (b, nt[1] - 0.03, nt[1]) - rmsDb (after, nt[1] - 0.03, nt[1])));
+            }
+            const auto sChange = std::abs (rmsDb (b, 8.89, 8.98) - rmsDb (after, 8.89, 8.98));
+            const auto roomChange = std::abs (rmsDb (b, 11.3, 11.9) - rmsDb (after, 11.3, 11.9));
+            std::cout << "  found " << found.size() << " breaths (3 taken), softened " << count << "; breaths " << juce::String (breathDrop, 1) << " dB softer (asked 10)"
+                      << (found.size() == 3 && count == 3 && std::abs (breathDrop - 10.0) < 2.5 ? "  ok" : "  FAILED") << std::endl;
+            std::cout << "  left alone: singing changed " << juce::String (singChange, 2) << " dB, the last 30 ms of each note " << juce::String (tailChange, 2)
+                      << " dB, the \"s\" before a word " << juce::String (sChange, 2) << " dB, the quiet room " << juce::String (roomChange, 2) << " dB"
+                      << (singChange < 0.2 && tailChange < 0.5 && sChange < 1.5 && roomChange < 0.5 ? "  ok" : "  FAILED") << std::endl;
+
+            // A very soft, noisy sung note (laptop microphone in a noisy room) between two lines is singing, not a breath
+            {
+                juce::AudioBuffer<float> soft;
+                soft.makeCopyOf (b);
+                double ph = 0.0;
+                const int s0 = (int) (5.45 * sr), s1 = (int) (5.95 * sr);
+                for (int i = s0; i < s0 + (s1 - s0); ++i)
+                {
+                    soft.setSample (0, i, (rnd.nextFloat() - 0.5f) * 0.02f);              // loud room noise
+                    ph += juce::MathConstants<double>::twoPi * 247.0 / sr;
+                    double v = 0.0;
+                    for (int h = 1; h <= 4; ++h) v += std::sin (ph * h) / h;
+                    soft.addSample (0, i, (float) (0.05 * v * std::sin (juce::MathConstants<double>::pi * (i - s0) / (double) (s1 - s0))));
+                }
+                juce::AudioBuffer<float> softAfter;
+                softAfter.makeCopyOf (soft);
+                Breaths::soften (softAfter, sr, 10.0f);
+                const auto keep = std::abs (rmsDb (soft, 5.55, 5.85) - rmsDb (softAfter, 5.55, 5.85));
+                std::cout << "  a very soft sung note in a noisy room is left alone (" << juce::String (keep, 2) << " dB change)"
+                          << (keep < 0.5 ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // Singing with no breaths in it: nothing changes
+            juce::AudioBuffer<float> clean (1, n);
+            clean.clear();
+            for (int i = 0; i < n; ++i) clean.setSample (0, i, (rnd.nextFloat() - 0.5f) * 0.0035f);
+            for (auto& nt : notes)
+                for (int i = (int) (nt[0] * sr); i < (int) (nt[1] * sr); ++i) clean.addSample (0, i, b.getSample (0, i));
+            for (auto& br : breaths) for (int i = (int) (br[0] * sr); i < (int) (br[1] * sr); ++i) clean.setSample (0, i, (rnd.nextFloat() - 0.5f) * 0.0035f);
+            std::cout << "  a recording without breaths: " << Breaths::find (clean, sr).size() << " found" << (Breaths::find (clean, sr).empty() ? "  ok" : "  FAILED") << std::endl;
+
+            // On a clip in a song: a softened copy plays, "back" restores, noise reduction afterwards forgets it
+            const auto wav = folder.getChildFile ("breaths_take.wav");
+            wav.deleteFile();
+            {
+                std::unique_ptr<juce::AudioFormatWriter> w (WavFiles::writer (wav, sr, 1, 24).release());
+                w->writeFromAudioSampleBuffer (b, 0, n);
+            }
+            auto editFile = folder.getChildFile ("breaths.tracktionedit");
+            editFile.deleteFile();
+            auto edit = te::createEmptyEdit (engine, editFile);
+            edit->editFileRetriever = [editFile] { return editFile; };
+            te::EditFileOperations (*edit).save (true, true, false);
+            edit->ensureNumberOfAudioTracks (1);
+            auto clipRef = te::getAudioTracks (*edit)[0]->insertWaveClip ("Vocal", wav, { { te::TimePosition(), te::TimeDuration::fromSeconds (12.0) }, te::TimeDuration() }, false);
+            auto* wc = dynamic_cast<te::WaveAudioClip*> (clipRef.get());
+            juce::String report;
+            const bool ok = wc != nullptr && Breaths::apply (*wc, 10.0f, report);
+            const auto playing = wc != nullptr ? wc->getOriginalFile() : juce::File();
+            const bool softened = wc != nullptr && Breaths::isSoftened (*wc) && playing != wav && playing.getParentDirectory().getFileName() == "Breaths";
+            if (wc != nullptr) Breaths::restore (*wc);
+            const bool back = wc != nullptr && ! Breaths::isSoftened (*wc) && wc->getOriginalFile() == wav;
+            bool forgotten = false;
+            if (wc != nullptr)
+            {
+                juce::String r2;
+                Breaths::apply (*wc, 6.0f, r2);
+                Denoise::apply (*wc, 0.45f, r2);
+                forgotten = ! Breaths::isSoftened (*wc);
+            }
+            std::cout << "  on a clip: softened copy plays (" << playing.getFileName() << "), back to the recording " << (back ? "yes" : "no")
+                      << ", noise reduction afterwards starts again from the recording " << (forgotten ? "yes" : "no")
+                      << (ok && softened && back && forgotten ? "  ok" : "  FAILED " + report) << std::endl;
+        }
+
+        //======================================================================
+        //  1.18: the band plays like session players (smooth chords, own spaces, a human drummer)
+        //======================================================================
+        void bandQualityTests()
+        {
+            std::cout << "band like session players:" << std::endl;
+            auto chordOf = [] (int root, const char* q) { Theory::Chord c; c.root = root; c.quality = q; return c; };
+            std::vector<ChordTrack::Event> events;
+            auto add = [&] (Theory::Chord c, double start, double len) { ChordTrack::Event e; e.chord = c; e.start = start; e.length = len; events.push_back (e); };
+            for (int s = 0; s < 4; ++s)
+            {
+                const double b0 = s * 32.0;
+                if (s % 2 == 0)
+                    for (int rep = 0; rep < 2; ++rep)
+                    {
+                        const double b = b0 + rep * 16;
+                        add (chordOf (0, ""), b, 2); add (chordOf (7, ""), b + 2, 2); add (chordOf (2, "m"), b + 4, 4);
+                        add (chordOf (0, ""), b + 8, 2); add (chordOf (7, ""), b + 10, 2); add (chordOf (5, ""), b + 12, 4);
+                    }
+                else
+                    for (int i = 0; i < 8; ++i) add (chordOf (i % 4 == 0 ? 0 : i % 4 == 1 ? 7 : i % 4 == 2 ? 9 : 5, i % 4 == 2 ? "m" : ""), b0 + i * 4, 4);
+            }
+            std::vector<Backing::SectionSpan> spans { { 0, 32, "Verse 1" }, { 32, 64, "Chorus" }, { 64, 96, "Verse 2" }, { 96, 128, "Chorus" } };
+            int ballad = 0;
+            for (int i = 0; i < (int) Backing::styles().size(); ++i)
+                if (juce::String (Backing::styles()[(size_t) i].name) == "Worship ballad") ballad = i;
+
+            Backing::Settings set;
+            set.style = ballad;
+            set.justMyChords();
+            const auto parts = Backing::arrange (events, spans, Theory::Key { 0, false }, 4.0, set);
+            auto jumpsAndMean = [&] (int player, int& jumps, double& mean)
+            {
+                std::map<int, std::vector<int>> perBar;
+                double sum = 0; int n = 0;
+                for (auto& pt : parts)
+                    if (pt.player == player)
+                        for (auto& note : pt.notes) { perBar[(int) (note.start / 4.0)].push_back (note.pitch); sum += note.pitch; ++n; }
+                mean = n > 0 ? sum / n : 0.0;
+                jumps = 0;
+                int prevTop = -1;
+                for (auto& [bar, ps] : perBar)
+                {
+                    const int top = *std::max_element (ps.begin(), ps.end());
+                    if (prevTop >= 0 && std::abs (top - prevTop) > 7) ++jumps;
+                    prevTop = top;
+                }
+            };
+            int pj, oj; double pm, om;
+            jumpsAndMean (Backing::keys, pj, pm);
+            jumpsAndMean (Backing::organ, oj, om);
+            std::cout << "  smooth chords (Worship ballad, just my chords): piano top note leaps " << pj << ", organ " << oj
+                      << (pj == 0 && oj == 0 ? "  ok" : "  FAILED") << std::endl;
+            std::cout << "  own spaces: organ pad around note " << juce::roundToInt (om) << ", piano (both hands) around " << juce::roundToInt (pm)
+                      << (om >= 53 && om <= 62 ? "  ok" : "  FAILED") << std::endl;
+
+            // The drummer: hi-hats and snare are not glued to the grid; the ballad snare sits behind the beat
+            double snareLate = 0.0; int snares = 0, offGrid = 0, drumsN = 0;
+            for (auto& pt : parts)
+                if (pt.player == Backing::drums)
+                    for (auto& note : pt.notes)
+                    {
+                        const double off = note.start * 4.0 - std::round (note.start * 4.0);
+                        ++drumsN;
+                        if (std::abs (off) > 0.004) ++offGrid;
+                        if ((note.pitch == 38 || note.pitch == 37 || note.pitch == 40) && std::abs (off) < 0.3) { snareLate += off / 4.0; ++snares; }
+                    }
+            const double lateMs = snares > 0 ? snareLate / snares * 60000.0 / 75.0 : 0.0;
+            std::cout << "  human drummer: " << (drumsN > 0 ? 100 * offGrid / drumsN : 0) << " % of hits off the exact grid, ballad snare (cross-stick) "
+                      << juce::String (lateMs, 1) << " ms behind the beat at 75 BPM" << (offGrid * 2 > drumsN && lateMs > 5.0 && lateMs < 25.0 ? "  ok" : "  FAILED") << std::endl;
+        }
+
+        //======================================================================
+        //  The band's notes for a song like "Here I Am to Worship" (GPS_BAND_REPORT=folder): CSV for study
+        //======================================================================
+        void bandReport (te::Engine& engine, const juce::File& out)
+        {
+            auto editFile = out.getChildFile ("band.tracktionedit");
+            auto edit = te::createEmptyEdit (engine, editFile);
+            auto chordOf = [] (int root, const char* q) { Theory::Chord c; c.root = root; c.quality = q; return c; };
+            // Verse: | C  G | Dm | C  G | F | x2 ; Chorus: | C | G | Am | F | x2
+            std::vector<std::pair<double, double>> secs { { 0, 32 }, { 32, 64 }, { 64, 96 }, { 96, 128 } };
+            const char* names[] = { "Verse 1", "Chorus", "Verse 2", "Chorus" };
+            std::vector<ChordTrack::Event> events;
+            auto add = [&] (Theory::Chord c, double start, double len) { ChordTrack::Event e; e.chord = c; e.start = start; e.length = len; events.push_back (e); };
+            for (int s = 0; s < 4; ++s)
+            {
+                const double b0 = secs[(size_t) s].first;
+                if (s % 2 == 0)
+                    for (int rep = 0; rep < 2; ++rep)
+                    {
+                        const double b = b0 + rep * 16;
+                        add (chordOf (0, ""), b, 2); add (chordOf (7, ""), b + 2, 2); add (chordOf (2, "m"), b + 4, 4);
+                        add (chordOf (0, ""), b + 8, 2); add (chordOf (7, ""), b + 10, 2); add (chordOf (5, ""), b + 12, 4);
+                    }
+                else
+                    for (int i = 0; i < 8; ++i) add (chordOf (i % 4 == 0 ? 0 : i % 4 == 1 ? 7 : i % 4 == 2 ? 9 : 5, i % 4 == 2 ? "m" : ""), b0 + i * 4, 4);
+            }
+            std::vector<Backing::SectionSpan> spans;
+            for (int s = 0; s < 4; ++s) spans.push_back ({ secs[(size_t) s].first, secs[(size_t) s].second, names[s] });
+
+            for (const auto& variant : { juce::String ("default"), juce::String ("justchords") })
+                for (int st = 0; st < (int) Backing::styles().size(); ++st)
+                {
+                    const juce::String styleName = Backing::styles()[(size_t) st].name;
+                    if (! (styleName.containsIgnoreCase ("ballad") || styleName.containsIgnoreCase ("praise"))) continue;
+                    Backing::Settings set;
+                    set.style = st;
+                    if (variant == "justchords") set.justMyChords();
+                    const auto parts = Backing::arrange (events, spans, Theory::Key { 0, false }, 4.0, set);
+                    juce::String csv ("player,pitch,start,length,velocity\n");
+                    for (const auto& part : parts)
+                        for (const auto& n : part.notes)
+                            csv << Backing::playerName (part.player) << "," << n.pitch << "," << n.start << "," << n.length << "," << n.velocity << "\n";
+                    out.getChildFile ("band_" + styleName.replaceCharacters (" /()", "____") + "_" + variant + ".csv").replaceWithText (csv);
+                    std::cout << "band report: " << styleName << " (" << variant << ")" << std::endl;
+                }
+            juce::ignoreUnused (edit);
+        }
+
+        //======================================================================
+        //  1.16: one-click install of a free instrument (from a zip like GitHub makes)
+        //======================================================================
+        void sfzInstallTests (te::Engine&, const juce::File& folder)
+        {
+            std::cout << "installing a free instrument:" << std::endl;
+            // A small instrument laid out like a GitHub download: one top folder "Name-master"
+            const auto src = folder.getChildFile ("install_src").getChildFile ("TestPiano-master");
+            src.getParentDirectory().deleteRecursively();
+            src.getChildFile ("Samples").createDirectory();
+            {
+                juce::AudioBuffer<float> b (1, 22050);
+                for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (0, i, 0.4f * std::sin (i * 0.0627f));
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::OutputStream> os (src.getChildFile ("Samples/c4.wav").createOutputStream().release());
+                std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), 44100.0, 1, 16, {}, 0));
+                if (w != nullptr) { os.release(); w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples()); }
+            }
+            src.getChildFile ("Test Piano.sfz").replaceWithText ("<control> default_path=Samples/\n<region> sample=c4.wav pitch_keycenter=60\n");
+            src.getChildFile ("Extra/Other Sound.sfz").create();
+            src.getChildFile ("Extra/Other Sound.sfz").replaceWithText ("<region> sample=../Samples/c4.wav pitch_keycenter=60\n");
+
+            const auto zip = folder.getChildFile ("TestPiano.zip");
+            zip.deleteFile();
+            {
+                juce::ZipFile::Builder builder;
+                for (const auto& f : src.findChildFiles (juce::File::findFiles, true))
+                    builder.addFile (f, 6, "TestPiano-master/" + f.getRelativePathFrom (src).replaceCharacter ('\\', '/'));
+                juce::FileOutputStream out (zip);
+                builder.writeToStream (out, nullptr);
+            }
+
+            SfzFiles::FreeInstrument fi { "Test Piano", "", "", "", "", "https://example.invalid/x.zip", "Test Piano.sfz", "Test Piano (install test)", 1 };
+            auto& inst = SfzFiles::Installer::getInstance();
+            SfzFiles::Installer::getRootFolder().getChildFile (fi.folder).deleteRecursively();
+            const bool before = inst.installedFile (fi) == juce::File();
+            const auto error = SfzFiles::Installer::installFromZip (fi, zip);
+            const auto installed = inst.installedFile (fi);
+            const bool where = installed.getParentDirectory() == SfzFiles::Installer::getRootFolder().getChildFile (fi.folder)
+                               && installed.getSiblingFile ("Samples").getChildFile ("c4.wav").existsAsFile();
+            const auto e = Sfz::estimate (installed);
+            std::cout << "  unpacked into " << installed.getParentDirectory().getFullPathName() << " (the \"-master\" folder removed), plays: "
+                      << e.samples << " recording" << (before && error.isEmpty() && where && e.samples == 1 && e.missing == 0 ? "  ok" : "  FAILED " + error) << std::endl;
+            std::cout << "  status after install: " << (inst.getStatus (fi).state == SfzFiles::Installer::State::installed ? "installed" : "not installed")
+                      << (inst.getStatus (fi).state == SfzFiles::Installer::State::installed ? "  ok" : "  FAILED") << std::endl;
+
+            // A download that is not a zip, and a zip without the instrument, are refused with a clear message
+            const auto notZip = folder.getChildFile ("notzip.zip");
+            notZip.replaceWithText ("<html>Not found</html>");
+            const auto e1 = SfzFiles::Installer::installFromZip (fi, notZip);
+            SfzFiles::FreeInstrument wrong = fi;
+            wrong.sfzInZip = "Missing.sfz";
+            wrong.folder = "Wrong (install test)";
+            const auto e2 = SfzFiles::Installer::installFromZip (wrong, zip);
+            std::cout << "  a broken download: \"" << e1 << "\"; the wrong zip: \"" << e2.substring (0, 50) << "...\""
+                      << (e1.isNotEmpty() && e2.isNotEmpty() && ! SfzFiles::Installer::getRootFolder().getChildFile (wrong.folder).exists() ? "  ok" : "  FAILED") << std::endl;
+
+            // The real list: four one-click pianos with their .sfz names
+            int oneClick = 0;
+            for (const auto& f : SfzFiles::freeInstruments())
+                oneClick += f.zipUrl != nullptr && f.sfzInZip != nullptr && f.folder != nullptr ? 1 : 0;
+            std::cout << "  free list: " << oneClick << " instruments install in one click" << (oneClick == 5 ? "  ok" : "  FAILED") << std::endl;
+            SfzFiles::Installer::getRootFolder().getChildFile (fi.folder).deleteRecursively();
+
+            // A collection (the orchestra): one download, several instruments offered by name in the menus
+            {
+                const SfzFiles::FreeInstrument* orchestra = nullptr;
+                for (const auto& f : SfzFiles::freeInstruments())
+                    if (! f.picks.empty()) orchestra = &f;
+                const auto osrc = folder.getChildFile ("install_src2").getChildFile ("sso-master");
+                osrc.getParentDirectory().deleteRecursively();
+                const auto base = osrc.getChildFile ("Sonatina Symphonic Orchestra");
+                base.getChildFile ("Samples").createDirectory();
+                src.getChildFile ("Samples/c4.wav").copyFileTo (base.getChildFile ("Samples/c4.wav"));
+                for (auto* name : { "Brass - Notation/All Brass Marcato.sfz", "Brass - Notation/Trumpets Sustain.sfz" })
+                {
+                    base.getChildFile (name).create();
+                    base.getChildFile (name).replaceWithText ("<region> sample=..\\Samples\\c4.wav pitch_keycenter=60\n");
+                }
+                const auto ozip = folder.getChildFile ("sso.zip");
+                ozip.deleteFile();
+                {
+                    juce::ZipFile::Builder builder;
+                    for (const auto& f : osrc.findChildFiles (juce::File::findFiles, true))
+                        builder.addFile (f, 6, "sso-master/" + f.getRelativePathFrom (osrc).replaceCharacter ('\\', '/'));
+                    juce::FileOutputStream out (ozip);
+                    builder.writeToStream (out, nullptr);
+                }
+                const auto root = SfzFiles::Installer::getRootFolder().getChildFile (orchestra != nullptr ? orchestra->folder : "x");
+                const bool wasThere = root.exists();
+                juce::String err = "no orchestra in the list";
+                std::vector<SfzFiles::Choice> choices;
+                juce::String trumpetName;
+                if (orchestra != nullptr && ! wasThere)
+                {
+                    err = SfzFiles::Installer::installFromZip (*orchestra, ozip);
+                    for (const auto& c : SfzFiles::installedChoices())
+                        if (c.file.isAChildOf (root)) choices.push_back (c);
+                    for (const auto& c : choices)
+                        if (c.name.startsWith ("Trumpets")) trumpetName = SfzFiles::displayName (c.file) + " (" + juce::String (Sfz::estimate (c.file).samples) + " recording)";
+                    root.deleteRecursively();
+                }
+                std::cout << "  the orchestra: " << choices.size() << " of its instruments offered (the test zip holds 2), a track would be called '" << trumpetName << "'"
+                          << (wasThere ? "  (skipped: really installed here)" : err.isEmpty() && choices.size() == 2 && trumpetName == "Trumpets (long notes) (1 recording)" ? "  ok" : "  FAILED " + err) << std::endl;
+            }
+        }
+
+        //======================================================================
+        //  A real downloaded SFZ instrument (GPS_REAL_SFZ=path): does it load, play in tune, follow touch?
+        //======================================================================
+        void realSfzTest (te::Engine& engine, const juce::File& folder, const juce::File& sfz)
+        {
+            std::cout << "real SFZ: " << sfz.getFileName() << std::endl;
+            const double sr = 44100.0, beat = 60.0 / 90.0;
+            const auto e = Sfz::estimate (sfz);
+            std::cout << "  " << e.regions << " regions, " << e.samples << " recordings, " << e.missing << " missing, "
+                      << e.bytes / (1024 * 1024) << " MB in memory" << (e.regions > 0 && e.missing == 0 ? "  ok" : "  FAILED") << std::endl;
+            for (const auto& w : e.warnings) std::cout << "    note: " << w << std::endl;
+
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            auto inst = Sfz::load (sfz);
+            std::cout << "  loaded in " << juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - t0) << " ms" << (inst != nullptr ? "  ok" : "  FAILED") << std::endl;
+
+            // Middle C at four strengths, then C3 C4 C5
+            const int vels[] = { 30, 60, 90, 120 };
+            const int keys[] = { 48, 60, 72 };
+            const auto out = folder.getChildFile ("real_sfz.wav");
+            render (engine, out, SamplerPlugin::xmlTypeName, [&] (te::Plugin& p)
+            {
+                auto& smp = dynamic_cast<SamplerPlugin&> (p);
+                smp.sfzPath = sfz.getFullPathName();
+                smp.instrumentId = "sfz";
+            }, [&] (te::MidiList& seq)
+            {
+                for (int i = 0; i < 4; ++i) seq.addNote (60, te::BeatPosition::fromBeats (i * 3), te::BeatDuration::fromBeats (2), vels[i], 0, nullptr);
+                for (int i = 0; i < 3; ++i) seq.addNote (keys[i], te::BeatPosition::fromBeats (12 + i * 3), te::BeatDuration::fromBeats (2), 90, 0, nullptr);
+            }, 22.0 * beat);
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (out));
+            if (rd == nullptr) { std::cout << "  no sound rendered  FAILED" << std::endl; return; }
+            juce::AudioBuffer<float> b (2, (int) rd->lengthInSamples);
+            rd->read (&b, 0, b.getNumSamples(), 0, true, true);
+
+            auto levelDb = [&] (double from, double to)
+            {
+                const int a = (int) (from * sr), n = juce::jmin (b.getNumSamples() - a, (int) ((to - from) * sr));
+                return n > 0 ? juce::Decibels::gainToDecibels (juce::jmax (b.getRMSLevel (0, a, n), b.getRMSLevel (1, a, n)), -200.0f) : -200.0f;
+            };
+            auto toneDb = [&] (double from, double to, double hz)
+            {
+                const int a = (int) (from * sr), e2 = juce::jmin (b.getNumSamples(), (int) (to * sr));
+                double re = 0.0, im = 0.0;
+                for (int i = a; i < e2; ++i)
+                {
+                    const double ph = juce::MathConstants<double>::twoPi * hz * i / sr, x = b.getSample (0, i) + b.getSample (1, i);
+                    re += x * std::cos (ph); im += x * std::sin (ph);
+                }
+                return 20.0 * std::log10 (std::sqrt (re * re + im * im) / juce::jmax (1, e2 - a) + 1.0e-12);
+            };
+            juce::String line;
+            float prev = -300.0f;
+            bool rising = true;
+            for (int i = 0; i < 4; ++i)
+            {
+                const auto l = levelDb (i * 3 * beat + 0.05, i * 3 * beat + 0.8);
+                rising = rising && l > prev + 1.0f;
+                prev = l;
+                line << "vel " << vels[i] << ": " << juce::String (l, 1) << " dB  ";
+            }
+            std::cout << "  touch: " << line << (rising ? "  ok" : "  FAILED") << std::endl;
+
+            // In tune: the fundamental is the strongest of note, a quarter-tone flat, a quarter-tone sharp
+            bool inTune = true;
+            line = {};
+            for (int i = 0; i < 3; ++i)
+            {
+                const double start = (12 + i * 3) * beat + 0.15, end = start + 0.8;
+                const double hz = 440.0 * std::pow (2.0, (keys[i] - 69) / 12.0);
+                double best = -1.0, bestDb = -1000.0;
+                for (double cents = -50.0; cents <= 50.0; cents += 5.0)
+                {
+                    const auto d = toneDb (start, end, hz * std::pow (2.0, cents / 1200.0));
+                    if (d > bestDb) { bestDb = d; best = cents; }
+                }
+                inTune = inTune && std::abs (best) <= 15.0;
+                line << "note " << keys[i] << " " << (best >= 0 ? "+" : "") << juce::roundToInt (best) << " cents  ";
+            }
+            std::cout << "  pitch: " << line << (inTune ? "  ok" : "  FAILED") << std::endl;
+
+            // Rings on after the key is held (a piano does not stop at once), and is not clipped
+            const auto ring = levelDb (11 * beat + 0.1, 11 * beat + 0.4) - levelDb (9 * beat + 0.05, 9 * beat + 0.8);
+            float peak = 0.0f;
+            for (int c = 0; c < 2; ++c) peak = juce::jmax (peak, b.getMagnitude (c, 0, b.getNumSamples()));
+            std::cout << "  after letting go of a loud note it still rings " << juce::String (ring, 1) << " dB under the note, loudest peak " << juce::String (juce::Decibels::gainToDecibels (peak), 1) << " dBFS"
+                      << (ring > -40.0f && peak < 1.0f ? "  ok" : "  FAILED") << std::endl;
+        }
+
+        //======================================================================
+        //  1.15: making room (an Intro before the song, a section in between)
+        //======================================================================
+        void arrangeTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "making room in a song:" << std::endl;
+            auto editFile = folder.getChildFile ("arrange.tracktionedit");
+            editFile.deleteFile();
+            auto edit = te::createEmptyEdit (engine, editFile);
+            edit->editFileRetriever = [editFile] { return editFile; };
+            te::EditFileOperations (*edit).save (true, true, false);
+            auto& ts = edit->tempoSequence;
+            ts.getTempos()[0]->setBpm (90.0);
+            auto beatT = [&] (double b) { return ts.toTime (te::BeatPosition::fromBeats (b)); };
+            auto toB = [&] (te::TimePosition t) { return ts.toBeats (t).inBeats(); };
+
+            ts.insertTempo (te::BeatPosition::fromBeats (32), 100.0, 0.0f);     // the chorus is faster
+
+            // Verse (bars 1-8) and Chorus (bars 9-16)
+            auto* arr = edit->getArrangerTrack();
+            arr->insertNewClip (te::TrackItem::Type::arranger, "Verse", te::TimeRange (beatT (0), beatT (32)), nullptr);
+            arr->insertNewClip (te::TrackItem::Type::arranger, "Chorus", te::TimeRange (beatT (32), beatT (64)), nullptr);
+            auto chordOf = [] (juce::String n)
+            {
+                Theory::Chord c;
+                const juce::String roots[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+                const bool minor = n.endsWith ("m");
+                if (minor) n = n.dropLastCharacters (1);
+                for (int i = 0; i < 12; ++i) if (roots[i] == n) c.root = i;
+                c.quality = minor ? "m" : "";
+                return c;
+            };
+            const char* verse[] = { "C", "G", "Dm", "C", "G", "F" };
+            const double vLen[] = { 2, 2, 4, 2, 2, 4 };
+            double b = 0.0;
+            for (int rep = 0; rep < 2; ++rep)
+                for (int i = 0; i < 6; ++i) { ChordTrack::add (*edit, chordOf (verse[i]), b, vLen[i]); b += vLen[i]; }
+            const char* chorus[] = { "C", "G", "Am", "F", "C", "G", "Am", "F" };
+            for (int i = 0; i < 8; ++i) ChordTrack::add (*edit, chordOf (chorus[i]), 32 + i * 4, 4);
+            KeyChanges::add (*edit, Theory::Key { 0, false }, 48.0, 2, false);
+
+            // A piano part (notes at beats 0 and 33) and a volume move at beat 40
+            edit->ensureNumberOfAudioTracks (1);
+            auto* track = te::getAudioTracks (*edit)[0];
+            auto clip = track->insertMIDIClip ("Piano", te::TimeRange (beatT (0), beatT (64)), nullptr);
+            clip->getSequence().addNote (60, te::BeatPosition::fromBeats (0), te::BeatDuration::fromBeats (1), 100, 0, nullptr);
+            clip->getSequence().addNote (64, te::BeatPosition::fromBeats (33), te::BeatDuration::fromBeats (1), 100, 0, nullptr);
+            auto& vol = track->getVolumePlugin()->volParam->getCurve();
+            vol.addPoint (beatT (40), 0.5f, 0.0f, nullptr);
+
+            auto sectionAt = [&] (const juce::String& name)
+            {
+                for (auto* c : arr->getClips())
+                    if (c->getName() == name) return std::make_pair (toB (c->getPosition().getStart()), toB (c->getPosition().getEnd()));
+                return std::make_pair (-1.0, -1.0);
+            };
+            auto chordAt = [&] (double beat)
+            {
+                for (auto& e : ChordTrack::getEvents (*edit))
+                    if (std::abs (e.start - beat) < 1.0e-6) return Theory::nameLabel (e.chord, Theory::Key {}) + "/" + juce::String (juce::roundToInt (e.length));
+                return juce::String ("-");
+            };
+            auto noteBeats = [&]
+            {
+                juce::String out;
+                for (auto* mc : track->getClips())
+                    if (auto* m = dynamic_cast<te::MidiClip*> (mc))
+                        for (auto* n : m->getSequence().getNotes())
+                            out << juce::String (toB (m->getPosition().getStart()) + n->getStartBeat().inBeats() - m->getOffsetInBeats().inBeats(), 0) << " ";
+                return out.trim();
+            };
+            const auto before = edit->state.toXmlString();
+
+            // 1. An Intro before the song, chords from the end of the chorus
+            edit->getUndoManager().beginNewTransaction();
+            const auto report = Arrange::addIntroBeforeSong (*edit, 4, true, juce::Colours::gold);
+            const auto intro = sectionAt ("Intro"), vs = sectionAt ("Verse"), ch = sectionAt ("Chorus");
+            const juce::String introChords = chordAt (0) + " " + chordAt (4) + " " + chordAt (8) + " " + chordAt (12);
+            const auto keys = KeyChanges::get (*edit);
+            const auto tempoBeat = ts.getNumTempos() > 1 ? ts.getTempo (1)->getStartBeat().inBeats() : -1.0;
+            const auto volBeat = vol.getNumPoints() > 0 ? te::toBeats (vol.getPointPosition (0), ts).inBeats() : -1.0;
+            const bool sectionsOk = intro.first == 0 && intro.second == 16 && vs.first == 16 && vs.second == 48 && ch.first == 48 && ch.second == 80;
+            const bool chordsOk = introChords == "C/4 G/4 Am/4 F/4" && chordAt (16) == "C/2" && chordAt (20) == "Dm/4" && chordAt (48) == "C/4" && chordAt (76) == "F/4";
+            const bool restOk = keys.size() == 1 && std::abs (keys[0].beat - 64) < 1.0e-6 && noteBeats() == "16 49"
+                                 && std::abs (tempoBeat - 48) < 0.01 && std::abs (volBeat - 56) < 0.01;
+            std::cout << "  intro before the song: Intro " << intro.first << "-" << intro.second << ", Verse " << vs.first << "-" << vs.second
+                      << ", Chorus " << ch.first << "-" << ch.second << (sectionsOk ? "  ok" : "  FAILED") << std::endl;
+            std::cout << "  intro chords (end of the chorus): " << introChords << "; verse and chorus chords moved 16 beats" << (chordsOk ? "  ok" : "  FAILED") << std::endl;
+            std::cout << "  moved with it: key change at beat " << (keys.empty() ? -1.0 : keys[0].beat) << " (64), notes at " << noteBeats() << " (16 49), tempo change at "
+                      << juce::String (tempoBeat, 1) << " (48), volume move at " << juce::String (volBeat, 1) << " (56)" << (restOk ? "  ok" : "  FAILED") << std::endl;
+            std::cout << "    (" << report << ")" << std::endl;
+
+            // 2. A Bridge before the chorus: the chorus and everything after it move 8 bars
+            edit->getUndoManager().beginNewTransaction();
+            Arrange::insertSection (*edit, 48, "Bridge", 8, juce::Colours::orange);
+            const auto br = sectionAt ("Bridge"), ch2 = sectionAt ("Chorus");
+            const bool bridgeOk = br.first == 48 && br.second == 80 && ch2.first == 80 && chordAt (80) == "C/4" && chordAt (44) == "F/4" && chordAt (48) == "-";
+            std::cout << "  bridge before the chorus: Bridge " << br.first << "-" << br.second << ", Chorus now " << ch2.first << "-" << ch2.second
+                      << ", the verse stays" << (bridgeOk ? "  ok" : "  FAILED") << std::endl;
+
+            // 3. A new section on empty space at the end moves nothing
+            edit->getUndoManager().beginNewTransaction();
+            Arrange::insertSection (*edit, 112, "Outro", 4, juce::Colours::grey);
+            const auto out = sectionAt ("Outro");
+            std::cout << "  outro on empty space: " << out.first << "-" << out.second << ", chorus still at " << sectionAt ("Chorus").first
+                      << (out.first == 112 && sectionAt ("Chorus").first == 80 ? "  ok" : "  FAILED") << std::endl;
+
+            // 4. A chord crossing the point is cut in two
+            edit->getUndoManager().beginNewTransaction();
+            Arrange::insertBars (*edit, 22, 1);       // inside the Dm (beats 20-24)
+            std::cout << "  a chord across the point is cut: " << chordAt (20) << " then " << chordAt (26)
+                      << (chordAt (20) == "Dm/2" && chordAt (26) == "Dm/2" ? "  ok" : "  FAILED") << std::endl;
+
+            // 5. Undo takes everything back
+            for (int i = 0; i < 4; ++i) edit->getUndoManager().undo();
+            const bool undone = sectionAt ("Intro").first < 0 && sectionAt ("Verse").first == 0 && sectionAt ("Chorus").first == 32
+                                 && chordAt (0) == "C/2" && chordAt (32) == "C/4" && noteBeats() == "0 33" && KeyChanges::get (*edit)[0].beat == 48;
+            std::cout << "  undo four times: the song is back as it was" << (undone ? "  ok" : "  FAILED") << std::endl;
+            juce::ignoreUnused (before);
+        }
+
+        //======================================================================
+        //  1.14: your own SFZ instruments
+        //======================================================================
+        void sfzFileTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "SFZ instruments:" << std::endl;
+            const double sr = 44100.0;
+            const auto lib = folder.getChildFile ("sfz_lib");
+            lib.deleteRecursively();
+            lib.getChildFile ("samples").createDirectory();
+
+            auto writeWav = [&] (const juce::String& name, std::function<float (int)> fn, int length, juce::StringPairArray meta = {})
+            {
+                juce::AudioBuffer<float> b (1, length);
+                for (int i = 0; i < length; ++i) b.setSample (0, i, fn (i));
+                const auto f = lib.getChildFile ("samples").getChildFile (name);
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::OutputStream> os (f.createOutputStream().release());
+                std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), sr, 1, 16, meta, 0));
+                if (w != nullptr) { os.release(); w->writeFromAudioSampleBuffer (b, 0, length); }
+            };
+            auto sine = [sr] (double hz) { return [hz, sr] (int i) { return 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / sr); }; };
+            writeWav ("tone220.wav", sine (220.0), (int) (sr * 2));
+            writeWav ("tone660.wav", sine (660.0), (int) (sr * 2));
+            writeWav ("tone1000.wav", sine (1000.0), (int) (sr * 2));
+            juce::Random rnd (7);
+            writeWav ("noise.wav", [&rnd] (int) { return rnd.nextFloat() - 0.5f; }, (int) (sr * 2));
+            {
+                juce::StringPairArray meta;
+                meta.set ("MidiUnityNote", "69");
+                meta.set ("NumSampleLoops", "1");
+                meta.set ("Loop0Type", "0");
+                meta.set ("Loop0Start", "2000");
+                meta.set ("Loop0End", "6000");
+                writeWav ("looped.wav", [&] (int i) { return 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 441.0 * i / sr); }, (int) (sr * 0.3), meta);
+            }
+
+            // Plays notes (beat, key, velocity) on an SFZ file and returns the sound
+            auto play = [&] (const juce::String& sfzText, const juce::String& name, std::vector<std::array<int, 3>> notes,
+                             std::vector<std::array<double, 3>> controllers = {}, double seconds = 8.0)
+            {
+                const auto sfz = lib.getChildFile (name + ".sfz");
+                sfz.replaceWithText (sfzText);
+                Sfz::Library::getInstance().forget (sfz);
+                const auto out = folder.getChildFile ("sfz_" + name + ".wav");
+                render (engine, out, SamplerPlugin::xmlTypeName, [&] (te::Plugin& p)
+                {
+                    auto& s = dynamic_cast<SamplerPlugin&> (p);
+                    s.sfzPath = sfz.getFullPathName();
+                    s.instrumentId = "sfz";
+                }, [&] (te::MidiList& seq)
+                {
+                    for (auto& n : notes)
+                        seq.addNote (n[1], te::BeatPosition::fromBeats (n[0]), te::BeatDuration::fromBeats (2.0), n[2], 0, nullptr);
+                    for (auto& c : controllers)
+                        seq.addControllerEvent (te::BeatPosition::fromBeats (c[0]), (int) c[1], (int) c[2] << 7, nullptr);
+                }, seconds);
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                juce::AudioBuffer<float> b;
+                if (std::unique_ptr<juce::AudioFormatReader> rd { fm.createReaderFor (out) })
+                {
+                    b.setSize (2, (int) rd->lengthInSamples);
+                    rd->read (&b, 0, b.getNumSamples(), 0, true, true);
+                }
+                return b;
+            };
+            const double beat = 60.0 / 90.0;
+            // Strength of one frequency in a part of the sound (dB)
+            auto toneDb = [&] (const juce::AudioBuffer<float>& b, double fromSec, double toSec, double hz)
+            {
+                const int a = (int) (fromSec * sr), e = juce::jmin (b.getNumSamples(), (int) (toSec * sr));
+                if (e <= a) return -200.0;
+                double re = 0.0, im = 0.0;
+                for (int i = a; i < e; ++i)
+                {
+                    const double ph = juce::MathConstants<double>::twoPi * hz * i / sr;
+                    re += b.getSample (0, i) * std::cos (ph);
+                    im += b.getSample (0, i) * std::sin (ph);
+                }
+                return 20.0 * std::log10 (2.0 * std::sqrt (re * re + im * im) / (e - a) + 1.0e-12);
+            };
+            auto levelDb = [&] (const juce::AudioBuffer<float>& b, double fromSec, double toSec)
+            {
+                const int a = (int) (fromSec * sr), e = juce::jmin (b.getNumSamples(), (int) (toSec * sr));
+                return e > a ? juce::Decibels::gainToDecibels (b.getRMSLevel (0, a, e - a), -200.0f) : -200.0f;
+            };
+
+            // 1. Loudness layers that cross-fade, a controller that switches sounds, #define and default_path,
+            //    and a region switched off with hikey=-1
+            {
+                const juce::String text = "#define $SAMPLES samples\n"
+                                          "<control> default_path=$SAMPLES/ set_cc20=0\n"
+                                          "<global> ampeg_release=0.05\n"
+                                          "<group> lokey=50 hikey=70 pitch_keycenter=57\n"
+                                          "<region> sample=tone220.wav xfout_lovel=40 xfout_hivel=90 locc20=0 hicc20=63\n"
+                                          "<region> sample=tone660.wav xfin_lovel=40 xfin_hivel=90 locc20=0 hicc20=63\n"
+                                          "<region> sample=tone1000.wav locc20=64 hicc20=127\n"
+                                          "<region> sample=tone1000.wav hikey=-1\n";
+                const auto b = play (text, "layers", { { 0, 57, 20 }, { 3, 57, 65 }, { 6, 57, 110 }, { 9, 57, 100 } }, { { 8.5, 20, 100 } }, 12.0 * beat);
+                auto at = [&] (int noteBeat, double hz) { return toneDb (b, noteBeat * beat + 0.2, noteBeat * beat + 1.0, hz); };
+                const double soft220 = at (0, 220), soft660 = at (0, 660), soft1k = at (0, 1000);
+                const double mid220 = at (3, 220), mid660 = at (3, 660);
+                const double loud220 = at (6, 220), loud660 = at (6, 660);
+                const double cc220 = at (9, 220), cc1k = at (9, 1000);
+                const bool layers = soft220 > soft660 + 30.0 && soft220 > soft1k + 30.0 && std::abs (mid220 - mid660) < 1.0 && loud660 > loud220 + 30.0;
+                const bool controller = cc1k > cc220 + 30.0;
+                std::cout << "  soft note: low layer only (" << juce::String (juce::roundToInt (juce::jmin (120.0, (double) (soft220 - soft660)))) << " dB over the loud layer); middle: both, "
+                          << juce::String (std::abs (mid220 - mid660), 1) << " dB apart; loud: loud layer only (" << juce::String (juce::roundToInt (juce::jmin (120.0, (double) (loud660 - loud220)))) << " dB)"
+                          << (layers ? "  ok" : "  FAILED") << std::endl;
+                std::cout << "  controller 20 moved up: the other sound plays (" << juce::String (juce::roundToInt (juce::jmin (120.0, (double) (cc1k - cc220)))) << " dB); hikey=-1 region silent ("
+                          << juce::String (juce::roundToInt (juce::jmin (120.0, (double) (soft220 - soft1k)))) << " dB under)" << (controller ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 2. The file's own velocity curve; 3. its filter
+            {
+                const auto curve = play ("<region> sample=samples/tone220.wav key=57 amp_velcurve_1=0.5 amp_velcurve_127=0.5 ampeg_release=0.05\n",
+                                         "curve", { { 0, 57, 20 }, { 3, 57, 120 } }, {}, 6.0 * beat);
+                const auto plain = play ("<region> sample=samples/tone220.wav key=57 ampeg_release=0.05\n",
+                                         "plain", { { 0, 57, 20 }, { 3, 57, 120 } }, {}, 6.0 * beat);
+                const auto curveGap = levelDb (curve, 3 * beat + 0.2, 3 * beat + 1.0) - levelDb (curve, 0.2, 1.0);
+                const auto plainGap = levelDb (plain, 3 * beat + 0.2, 3 * beat + 1.0) - levelDb (plain, 0.2, 1.0);
+                std::cout << "  amp_velcurve flat: soft and hard " << juce::String (curveGap, 1) << " dB apart (without it " << juce::String (plainGap, 1) << " dB)"
+                          << (std::abs (curveGap) < 0.5 && plainGap > 10.0 ? "  ok" : "  FAILED") << std::endl;
+
+                auto highShare = [&] (const juce::AudioBuffer<float>& b)
+                {
+                    double all = 0.0, hi = 0.0;
+                    for (int i = (int) (0.2 * sr); i < (int) (1.0 * sr) && i < b.getNumSamples(); ++i)
+                    {
+                        const double x = b.getSample (0, i), d = x - b.getSample (0, i - 1);
+                        all += x * x; hi += d * d;
+                    }
+                    return 10.0 * std::log10 (hi / juce::jmax (1.0e-30, all));
+                };
+                const auto open  = play ("<region> sample=samples/noise.wav key=60 pitch_keycenter=60\n", "noise_open", { { 0, 60, 100 } }, {}, 3.0 * beat);
+                const auto dark  = play ("<region> sample=samples/noise.wav key=60 pitch_keycenter=60 fil_type=lpf_2p cutoff=500\n", "noise_lpf", { { 0, 60, 100 } }, {}, 3.0 * beat);
+                const auto thin  = play ("<region> sample=samples/noise.wav key=60 pitch_keycenter=60 fil_type=hpf_2p cutoff=4000\n", "noise_hpf", { { 0, 60, 100 } }, {}, 3.0 * beat);
+                auto lowShare = [&] (const juce::AudioBuffer<float>& b)
+                {
+                    double all = 0.0, lo = 0.0, lp = 0.0;
+                    const double c = 1.0 - std::exp (-juce::MathConstants<double>::twoPi * 300.0 / sr);
+                    for (int i = (int) (0.2 * sr); i < (int) (1.0 * sr) && i < b.getNumSamples(); ++i)
+                    {
+                        const double x = b.getSample (0, i);
+                        lp += c * (x - lp);
+                        all += x * x; lo += lp * lp;
+                    }
+                    return 10.0 * std::log10 (lo / juce::jmax (1.0e-30, all));
+                };
+                const auto darker = highShare (open) - highShare (dark), thinner = lowShare (open) - lowShare (thin);
+                std::cout << "  filter: low-pass 500 Hz takes " << juce::String (darker, 1) << " dB of the highs away; high-pass 4 kHz takes "
+                          << juce::String (thinner, 1) << " dB of the lows away" << (darker > 15.0 && thinner > 10.0 ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 4. loop_mode=no_loop really does not loop, even when the WAV has its own loop
+            {
+                const auto noLoop = play ("<region> sample=samples/looped.wav key=69 loop_mode=no_loop ampeg_release=0.05\n", "noloop", { { 0, 69, 100 } }, {}, 3.0 * beat);
+                const auto looped = play ("<region> sample=samples/looped.wav key=69 ampeg_release=0.05\n", "loop", { { 0, 69, 100 } }, {}, 3.0 * beat);
+                const auto after1 = levelDb (noLoop, 0.5, 1.0), loops = levelDb (looped, 0.5, 1.0);
+                std::cout << "  loop_mode=no_loop stops at the end of the recording (" << juce::String (juce::roundToInt (juce::jmin (120.0, (double) (after1)))) << " dB); without it the WAV's loop holds the note ("
+                          << juce::String (juce::roundToInt (juce::jmin (120.0, (double) (loops)))) << " dB)" << (after1 < -90.0 && loops > -20.0 ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 5. Before loading: how much memory, and what is missing
+            {
+                const auto sfz = lib.getChildFile ("estimate.sfz");
+                sfz.replaceWithText ("<region> sample=samples/tone220.wav key=57\n<region> sample=samples/tone660.wav key=58\n"
+                                     "<region> sample=samples/tone220.wav key=59\n<region> sample=samples/missing.wav key=60\n");
+                const auto e = Sfz::estimate (sfz);
+                const juce::int64 expected = 2 * (juce::int64) (sr * 2) * 2;
+                std::cout << "  memory check before loading: " << e.bytes / 1024 << " KB for " << e.samples << " recordings, " << e.missing << " missing"
+                          << (e.bytes == expected && e.samples == 2 && e.missing == 1 && e.regions == 4 ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 6. On a track: named after the file, kept in the song, the recent list; a moved file is reported
+            {
+                const auto sfz = lib.getChildFile ("Splendid_Test_Piano.sfz");
+                sfz.replaceWithText ("<region> sample=samples/tone220.wav lokey=0 hikey=127 pitch_keycenter=57\n");
+                const auto editFile = folder.getChildFile ("sfz_song.tracktionedit");
+                editFile.deleteFile();
+                juce::String name, nameAfter, statusMoved;
+                bool kept = false;
+                {
+                    auto edit = te::createEmptyEdit (engine, editFile);
+                    edit->editFileRetriever = [editFile] { return editFile; };
+                    edit->ensureNumberOfAudioTracks (1);
+                    auto* t = te::getAudioTracks (*edit)[0];
+                    t->setName ("Piano");
+                    StudioEngine::setSfzInstrument (*t, sfz);
+                    name = t->getName();
+                    SfzFiles::remember (sfz);
+                    te::EditFileOperations (*edit).save (true, true, false);
+                }
+                {
+                    auto edit = te::loadEditFromFile (engine, editFile);
+                    auto* t = te::getAudioTracks (*edit)[0];
+                    auto* s = dynamic_cast<SamplerPlugin*> (StudioEngine::getInstrumentPlugin (*t));
+                    for (int i = 0; s != nullptr && i < 300 && s->getStatus() == SamplerPlugin::Status::loading; ++i)
+                        juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+                    kept = s != nullptr && s->isSfzFile() && s->getSfzFile() == sfz && s->getStatus() == SamplerPlugin::Status::ready
+                           && s->getName() == "Splendid Test Piano";
+                    nameAfter = t->getName();
+
+                    // The folder was moved: the window says so, the track plays Studio Keys meanwhile
+                    const auto moved = lib.getChildFile ("Moved_Piano.sfz");
+                    s->sfzPath = moved.getFullPathName();
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+                    statusMoved = s->getStatusText();
+                }
+                const bool recentOk = SfzFiles::recent().getFirst() == sfz;
+                std::cout << "  on a track: \"" << name << "\", kept after saving and opening (" << nameAfter << "), recent list first: "
+                          << (recentOk ? "yes" : "no") << "; moved file: " << statusMoved
+                          << (name == "Splendid Test Piano" && kept && recentOk && statusMoved == "file not found" ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 8. Downloaded-library habits: #define and #include in the middle of a line, includes found from the
+            //    main file's folder, settings moved by a controller (with its curve) and by the note number (133)
+            {
+                lib.getChildFile ("Data").createDirectory();
+                lib.getChildFile ("Data/region.txt").replaceWithText ("sample=$NAME pitch_keycenter=$KEY\n");
+                lib.getChildFile ("Data/group.txt").replaceWithText ("<region> #define $KEY 57 lokey=50 hikey=60 #include \"Data/region.txt\"\n");
+                const auto sfz = lib.getChildFile ("habits.sfz");
+                sfz.replaceWithText ("#define $NAME samples/tone220.wav\n"
+                                     "<control> set_hdcc99=1 set_cc72=127\n"
+                                     "<global> amp_veltrack_oncc99=-100 amp_veltrack_curvecc99=2 ampeg_release_oncc72=3 ampeg_hold_oncc133=-6 ampeg_hold=8\n"
+                                     "<group> lovel=1 hivel=127\n"
+                                     "#include \"Data/group.txt\"\n");
+                juce::StringArray w;
+                const auto parsed = Sfz::parse (sfz, w);
+                const bool one = parsed.size() == 1;
+                const auto& r = one ? parsed[0].region : Sfz::Region {};
+                const auto holdExpected = 8.0f - 6.0f * 57.0f / 127.0f;
+                std::cout << "  library habits: " << parsed.size() << " region, key " << r.lokey << "-" << r.hikey << " centre " << r.keycenter
+                          << ", touch " << r.ampVeltrack << " % (curve 2 keeps it), release " << juce::String (r.release, 2) << " s, hold " << juce::String (r.hold, 2) << " s"
+                          << (one && parsed[0].sample.existsAsFile() && r.lokey == 50 && r.hikey == 60 && r.keycenter == 57
+                              && std::abs (r.ampVeltrack - 100.0f) < 0.01f && std::abs (r.release - 3.0f) < 0.01f && std::abs (r.hold - holdExpected) < 0.01f ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 7. Our own sound packs sound the same as before (no controller or crossfade in them: nothing changes)
+            {
+                const auto b = play ("<region> sample=samples/tone220.wav key=57 ampeg_release=0.05\n", "pack_like", { { 0, 57, 100 } }, {}, 3.0 * beat);
+                const auto lvl = levelDb (b, 0.2, 1.0);
+                // sine at 0.5 (rms -9 dB), velocity 100 (amp_veltrack 100 %), and the track's centre pan (-3 dB)
+                const auto expected = juce::Decibels::gainToDecibels (0.5f / std::sqrt (2.0f)) + juce::Decibels::gainToDecibels (std::pow (100.0f / 127.0f, 2.0f)) - 3.0f;
+                std::cout << "  a plain region plays at " << juce::String (lvl, 1) << " dB (expected " << juce::String (expected, 1) << ")"
+                          << (std::abs (lvl - expected) < 0.6 ? "  ok" : "  FAILED") << std::endl;
+            }
+        }
+
+        //======================================================================
+        //  1.13: the room reverb (real rooms, built or recorded)
+        //======================================================================
+        void roomReverbTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "room reverb:" << std::endl;
+            const double sr = 44100.0;
+
+            // How long a room takes to die away by 60 dB (from the -5 to -35 dB part of its decay)
+            auto decaySeconds = [&] (const juce::AudioBuffer<float>& ir)
+            {
+                const int n = ir.getNumSamples();
+                std::vector<double> e ((size_t) n + 1, 0.0);
+                for (int i = n - 1; i >= 0; --i)
+                {
+                    double v = 0.0;
+                    for (int c = 0; c < ir.getNumChannels(); ++c) v += (double) ir.getSample (c, i) * ir.getSample (c, i);
+                    e[(size_t) i] = e[(size_t) i + 1] + v;
+                }
+                const double total = e[0];
+                int a = -1, b = -1;
+                for (int i = 0; i < n; ++i)
+                {
+                    const double db = 10.0 * std::log10 (e[(size_t) i] / total + 1.0e-30);
+                    if (a < 0 && db <= -5.0) a = i;
+                    if (b < 0 && db <= -35.0) { b = i; break; }
+                }
+                return a >= 0 && b > a ? 2.0 * (b - a) / sr : 0.0;
+            };
+
+            // 1. Six rooms, each with its own decay, in a sensible order
+            const double expect[] = { 1.55, 0.49, 1.22, 2.25, 1.85, 3.9 };
+            bool inRange = true, ordered = true;
+            juce::String line;
+            std::vector<double> got;
+            for (int r = 0; r < (int) RoomReverbPlugin::rooms().size(); ++r)
+            {
+                const auto t = decaySeconds (RoomReverbPlugin::makeRoom (r, 1.0f, 0.5f, 0.0f, sr));
+                got.push_back (t);
+                inRange = inRange && t > expect[r] * 0.65 && t < expect[r] * 1.35;
+                line << RoomReverbPlugin::roomName (r) << " " << juce::String (t, 2) << " s, ";
+            }
+            ordered = got[1] < got[2] && got[2] < got[4] && got[4] < got[3] && got[3] < got[5];
+            std::cout << "  " << line.dropLastCharacters (2) << (inRange && ordered ? "  ok" : "  FAILED") << std::endl;
+
+            // 2. Length and tone do what they say
+            const auto church = RoomReverbPlugin::makeRoom (3, 1.0f, 0.5f, 0.0f, sr);
+            const auto longer = decaySeconds (RoomReverbPlugin::makeRoom (3, 1.6f, 0.5f, 0.0f, sr)) / decaySeconds (church);
+            auto highShare = [&] (const juce::AudioBuffer<float>& ir)
+            {
+                double all = 0.0, hi = 0.0;
+                for (int i = 1; i < ir.getNumSamples(); ++i)
+                {
+                    const double x = ir.getSample (0, i), d = x - ir.getSample (0, i - 1);
+                    all += x * x; hi += d * d;
+                }
+                return 10.0 * std::log10 (hi / juce::jmax (1.0e-30, all));
+            };
+            const auto brighter = highShare (RoomReverbPlugin::makeRoom (3, 1.0f, 1.0f, 0.0f, sr)) - highShare (RoomReverbPlugin::makeRoom (3, 1.0f, 0.0f, 0.0f, sr));
+            const auto withPre = RoomReverbPlugin::makeRoom (3, 1.0f, 0.5f, 40.0f, sr);
+            int firstSound = 0;
+            while (firstSound < withPre.getNumSamples() && std::abs (withPre.getSample (0, firstSound)) < 1.0e-6f && std::abs (withPre.getSample (1, firstSound)) < 1.0e-6f) ++firstSound;
+            std::cout << "  length x1.6: " << juce::String (longer, 2) << "x longer; bright tone " << juce::String (brighter, 1) << " dB brighter than dark; pre-delay 40 ms: starts at "
+                      << juce::roundToInt (firstSound * 1000.0 / sr) << " ms" << (longer > 1.4 && longer < 1.8 && brighter > 4.0 && std::abs (firstSound * 1000.0 / sr - 40.0) < 2.0 ? "  ok" : "  FAILED") << std::endl;
+
+            // A song: one track playing a click into the shared reverb
+            const auto clickFile = folder.getChildFile ("room_click.wav");
+            {
+                juce::AudioBuffer<float> b (1, (int) (sr * 0.5));
+                b.clear();
+                for (int i = 0; i < 64; ++i) b.setSample (0, 100 + i, 0.8f * std::sin (i * 0.4f) * (1.0f - i / 64.0f));
+                clickFile.deleteFile();
+                std::unique_ptr<juce::AudioFormatWriter> w (WavFiles::writer (clickFile, sr, 1, 24).release());
+                w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            }
+            auto editFile = folder.getChildFile ("room.tracktionedit");
+            editFile.deleteFile();
+            auto edit = te::createEmptyEdit (engine, editFile);
+            edit->editFileRetriever = [editFile] { return editFile; };
+            te::EditFileOperations (*edit).save (true, true, false);
+            edit->ensureNumberOfAudioTracks (1);
+            auto* track = te::getAudioTracks (*edit)[0];
+            track->insertWaveClip ("Click", clickFile, { { te::TimePosition::fromSeconds (0.5), te::TimeDuration::fromSeconds (0.5) }, te::TimeDuration() }, false);
+            Mixing::prepareSong (*edit);
+            Mixing::setSendDb (*track, Mixing::reverbBus, 0.0f);
+            edit->getTransport().setLoopRange ({ te::TimePosition(), te::TimePosition::fromSeconds (5.0) });
+            RoomReverbPlugin* shared = nullptr;
+            for (auto* t : te::getAudioTracks (*edit))
+                for (auto* pl : t->pluginList)
+                    if (auto* rr = dynamic_cast<RoomReverbPlugin*> (pl)) shared = rr;
+
+            auto renderTo = [&] (const char* name)
+            {
+                const auto out = folder.getChildFile (name);
+                out.deleteFile();
+                te::Renderer::renderToFile ("room", out, *edit, { te::TimePosition(), te::TimePosition::fromSeconds (5.0) }, te::toBitSet (te::getAllTracks (*edit)), true, false, {}, false);
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (out));
+                juce::AudioBuffer<float> b (2, rd != nullptr ? (int) rd->lengthInSamples : 1);
+                b.clear();
+                if (rd != nullptr) rd->read (&b, 0, b.getNumSamples(), 0, true, true);
+                return b;
+            };
+            auto tailDb = [&] (const juce::AudioBuffer<float>& b, double from, double to)
+            {
+                double e = 0.0; int n = 0;
+                for (int c = 0; c < b.getNumChannels(); ++c)
+                    for (int i = (int) (from * sr); i < juce::jmin (b.getNumSamples(), (int) (to * sr)); ++i) { e += b.getSample (c, i) * b.getSample (c, i); ++n; }
+                return 10.0 * std::log10 (e / juce::jmax (1, n) + 1.0e-20);
+            };
+            auto correlation = [&] (const juce::AudioBuffer<float>& b, double from, double to)
+            {
+                double lr = 0.0, ll = 0.0, rr = 0.0;
+                for (int i = (int) (from * sr); i < juce::jmin (b.getNumSamples(), (int) (to * sr)); ++i)
+                {
+                    const double l = b.getSample (0, i), r = b.getSample (1, i);
+                    lr += l * r; ll += l * l; rr += r * r;
+                }
+                return lr / juce::jmax (1.0e-30, std::sqrt (ll * rr));
+            };
+
+            // 3. The shared reverb is the room reverb (a church); the click rings on, in stereo; no send, no ring
+            const auto wide = renderTo ("room_send.wav");
+            const auto ring = tailDb (wide, 1.2, 2.2);
+            const auto corr = correlation (wide, 0.7, 2.5);
+            Mixing::setSendDb (*track, Mixing::reverbBus, Mixing::sendOffDb);
+            const auto dry = renderTo ("room_dry.wav");
+            const auto noRing = tailDb (dry, 1.2, 2.2);
+            Mixing::setSendDb (*track, Mixing::reverbBus, 0.0f);
+            if (shared != nullptr) shared->width.setParameter (0.0f, juce::sendNotification);
+            const auto narrow = renderTo ("room_narrow.wav");
+            const auto corrNarrow = correlation (narrow, 0.7, 2.5);
+            if (shared != nullptr) shared->width.setParameter (1.0f, juce::sendNotification);
+            std::cout << "  in a song: shared reverb is " << (shared != nullptr ? juce::String (shared->getName()) + " (" + RoomReverbPlugin::roomName (juce::roundToInt (shared->room.getCurrentValue())) + ")" : juce::String ("MISSING"))
+                      << "; ring after the click " << juce::String (ring, 1) << " dB (no send: " << juce::String (noRing, 1) << "); left/right alike: wide "
+                      << juce::String (corr, 2) << ", width 0 " << juce::String (corrNarrow, 2)
+                      << (shared != nullptr && ring > -70.0 && noRing < ring - 40.0 && std::abs (corr) < 0.5 && corrNarrow > 0.95 ? "  ok" : "  FAILED") << std::endl;
+
+            // 4. A song from before 1.13 (the old reverb) gets the room when it opens
+            {
+                te::Plugin::Ptr oldOne;
+                for (auto* t : te::getAudioTracks (*edit))
+                    for (int i = 0; i < t->pluginList.size(); ++i)
+                        if (dynamic_cast<RoomReverbPlugin*> (t->pluginList[i]) != nullptr)
+                        {
+                            t->pluginList[i]->deleteFromParent();
+                            oldOne = edit->getPluginCache().createNewPlugin (te::ReverbPlugin::xmlTypeName, {});
+                            t->pluginList.insertPlugin (oldOne, i, nullptr);
+                            break;
+                        }
+                Mixing::prepareSong (*edit);
+                int rooms = 0, olds = 0;
+                for (auto* t : te::getAudioTracks (*edit))
+                    for (auto* pl : t->pluginList)
+                    {
+                        rooms += dynamic_cast<RoomReverbPlugin*> (pl) != nullptr ? 1 : 0;
+                        olds += dynamic_cast<te::ReverbPlugin*> (pl) != nullptr ? 1 : 0;
+                    }
+                std::cout << "  older song opened: room reverbs " << rooms << ", old reverbs " << olds << (oldOne != nullptr && rooms == 1 && olds == 0 ? "  ok" : "  FAILED") << std::endl;
+                shared = nullptr;
+                for (auto* t : te::getAudioTracks (*edit))
+                    for (auto* pl : t->pluginList)
+                        if (auto* rr = dynamic_cast<RoomReverbPlugin*> (pl)) shared = rr;
+            }
+
+            // 5. A recorded room (a WAV impulse response): here a hall with one clear echo 150 ms after the sound
+            {
+                const auto irFile = folder.getChildFile ("room_recorded.wav");
+                juce::AudioBuffer<float> ir (2, (int) (sr * 0.4));
+                ir.clear();
+                for (int c = 0; c < 2; ++c) { ir.setSample (c, 0, 1.0f); ir.setSample (c, (int) (0.15 * sr), 0.6f); }
+                irFile.deleteFile();
+                std::unique_ptr<juce::AudioFormatWriter> w (WavFiles::writer (irFile, sr, 2, 24).release());
+                w->writeFromAudioSampleBuffer (ir, 0, ir.getNumSamples());
+                w.reset();
+                const auto problem = shared != nullptr ? shared->loadRoomFile (irFile) : juce::String ("no reverb");
+                if (shared != nullptr) shared->lowCutHz.setParameter (20.0f, juce::sendNotification);
+                juce::Thread::sleep (300);
+                const auto echo = renderTo ("room_recorded_out.wav");
+                // Where is the strongest sound after the click itself? (click at 0.5 s + 100 samples)
+                const int clickAt = (int) (0.5 * sr) + 100;
+                int best = 0; float bestV = 0.0f;
+                for (int i = clickAt + (int) (0.05 * sr); i < clickAt + (int) (0.3 * sr) && i < echo.getNumSamples(); ++i)
+                    if (std::abs (echo.getSample (0, i)) > bestV) { bestV = std::abs (echo.getSample (0, i)); best = i; }
+                const auto ms = (best - clickAt) * 1000.0 / sr;
+                std::cout << "  recorded room loaded" << (problem.isEmpty() ? "" : " (" + problem + ")") << ": its echo comes " << juce::roundToInt (ms) << " ms after the sound (150)"
+                          << (problem.isEmpty() && std::abs (ms - 150.0) < 6.0 ? "  ok" : "  FAILED") << std::endl;
+                if (shared != nullptr) { shared->useBuiltInRoom(); shared->lowCutHz.setParameter (150.0f, juce::sendNotification); }
+                juce::Thread::sleep (300);
+            }
+
+            // 6. Fast enough: 20 s through the cathedral
+            {
+                if (shared != nullptr) shared->room.setParameter (5.0f, juce::sendNotification);
+                juce::Thread::sleep (300);
+                edit->getTransport().setLoopRange ({ te::TimePosition(), te::TimePosition::fromSeconds (20.0) });
+                const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                const auto out = folder.getChildFile ("room_speed.wav");
+                te::Renderer::renderToFile ("room", out, *edit, { te::TimePosition(), te::TimePosition::fromSeconds (20.0) }, te::toBitSet (te::getAllTracks (*edit)), true, false, {}, false);
+                const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+                std::cout << "  20 s through the cathedral in " << juce::roundToInt (ms) << " ms" << (ms < 6000.0 ? "  ok" : "  FAILED") << std::endl;
+            }
+        }
+
         //======================================================================
         //  1.11: the band that leaked in (recorded with the laptop's speakers on)
         //======================================================================
@@ -5340,6 +6611,7 @@ namespace RenderTest
         engine.getPluginManager().createBuiltInType<MasterPlugin>();
         engine.getPluginManager().createBuiltInType<VocalTunePlugin>();
         engine.getPluginManager().createBuiltInType<DeEsserPlugin>();
+        engine.getPluginManager().createBuiltInType<RoomReverbPlugin>();
         engine.getPluginManager().createBuiltInType<AnalyserPlugin>();
 
         // Organ: gospel chord voicing, with the Leslie switched to fast half way (mod wheel)
@@ -5659,6 +6931,67 @@ namespace RenderTest
             return true;
         }
 
+        if (const auto real = juce::SystemStats::getEnvironmentVariable ("GPS_REAL_SFZ", {}); real.isNotEmpty())
+        {
+            realSfzTest (engine, folder, juce::File (real));
+            return true;
+        }
+
+        if (const auto br = juce::SystemStats::getEnvironmentVariable ("GPS_BAND_REPORT", {}); br.isNotEmpty())
+        {
+            juce::File (br).createDirectory();
+            bandReport (engine, juce::File (br));
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_V120", {}).isNotEmpty())
+        {
+            safetyTests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_LOAD_REPORT", {}).isNotEmpty())
+        {
+            loadReport (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_BREATHS", {}).isNotEmpty())
+        {
+            breathTests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_BANDPRO", {}).isNotEmpty())
+        {
+            bandQualityTests();
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_INSTALL", {}).isNotEmpty())
+        {
+            sfzInstallTests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_ARRANGE", {}).isNotEmpty())
+        {
+            arrangeTests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_SFZ", {}).isNotEmpty())
+        {
+            sfzFileTests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_ROOM", {}).isNotEmpty())
+        {
+            roomReverbTests (engine, folder);
+            return true;
+        }
+
         if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_LEAK", {}).isNotEmpty())
         {
             leakTests (engine, folder);
@@ -5724,6 +7057,13 @@ namespace RenderTest
         harmonyTests (engine, folder);
         harmonyLaptopTests (engine, folder);
         leakTests (engine, folder);
+        roomReverbTests (engine, folder);
+        sfzFileTests (engine, folder);
+        arrangeTests (engine, folder);
+        sfzInstallTests (engine, folder);
+        bandQualityTests();
+        breathTests (engine, folder);
+        safetyTests (engine, folder);
         backingTests (engine, folder);
         bandControlTests (engine, folder);
         rollToolsTests();

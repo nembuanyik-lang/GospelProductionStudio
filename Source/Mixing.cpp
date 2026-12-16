@@ -1,5 +1,6 @@
 #include "Mixing.h"
 #include "DeEsserPlugin.h"
+#include "RoomReverbPlugin.h"
 #include "StudioLookAndFeel.h"
 #include "MasterPlugin.h"
 #include "VocalTunePlugin.h"
@@ -58,6 +59,22 @@ te::AudioTrack* findReturn (te::Edit& edit, int bus)
     return nullptr;
 }
 
+// The shared reverb: a church, fully wet (the dry sound stays on each track)
+static te::Plugin::Ptr makeSharedRoom (te::Edit& edit)
+{
+    auto p = edit.getPluginCache().createNewPlugin (RoomReverbPlugin::xmlTypeName, {});
+    if (auto* r = dynamic_cast<RoomReverbPlugin*> (p.get()))
+    {
+        r->room.setParameter (3.0f, juce::dontSendNotification);          // Church
+        r->length.setParameter (0.8f, juce::dontSendNotification);        // about 2.2 s: clear words in a warm room
+        r->preDelayMs.setParameter (25.0f, juce::dontSendNotification);
+        r->lowCutHz.setParameter (150.0f, juce::dontSendNotification);
+        r->wetDb.setParameter (0.0f, juce::dontSendNotification);
+        r->dryDb.setParameter (-60.0f, juce::dontSendNotification);
+    }
+    return p;
+}
+
 te::AudioTrack* ensureReturn (te::Edit& edit, int bus)
 {
     if (auto* t = findReturn (edit, bus))
@@ -80,19 +97,8 @@ te::AudioTrack* ensureReturn (te::Edit& edit, int bus)
 
     if (bus == reverbBus)
     {
-        if (auto p = edit.getPluginCache().createNewPlugin (te::ReverbPlugin::xmlTypeName, {}))
-        {
-            if (auto* r = dynamic_cast<te::ReverbPlugin*> (p.get()))
-            {
-                // A warm church-like room, fully wet (the dry sound stays on each track)
-                r->setRoomSize (0.72f);
-                r->setDamp (0.45f);
-                r->setWidth (1.0f);
-                r->setWet (1.0f / 3.0f);      // 0 dB (the reverb scales wet by 3)
-                r->setDry (0.0f);
-            }
+        if (auto p = makeSharedRoom (edit))
             track->pluginList.insertPlugin (p, 1, nullptr);
-        }
     }
     else
     {
@@ -115,6 +121,24 @@ void prepareSong (te::Edit& edit)
 {
     for (int bus = 0; bus < numBuses; ++bus)
         ensureReturn (edit, bus);
+
+    // Songs made before 1.13: the shared reverb becomes a real room (once)
+    if (auto* t = findReturn (edit, reverbBus))
+    {
+        auto& list = t->pluginList;
+        for (int i = 0; i < list.size(); ++i)
+            if (auto* old = dynamic_cast<te::ReverbPlugin*> (list[i]))
+            {
+                const bool wasOn = old->isEnabled();
+                old->deleteFromParent();
+                if (auto p = makeSharedRoom (edit))
+                {
+                    p->setEnabled (wasOn);
+                    list.insertPlugin (p, i, nullptr);
+                }
+                break;
+            }
+    }
 
     bool haveMeter = false;
     for (auto* p : edit.getMasterPluginList().getPlugins())
@@ -173,7 +197,8 @@ const std::vector<BuiltIn>& builtInEffects()
         { te::EqualiserPlugin::xmlTypeName,  "EQ (4 bands)",    "shape the tone: less mud, more clarity" },
         { te::CompressorPlugin::xmlTypeName, "Compressor",      "even out loud and soft words" },
         { DeEsserPlugin::xmlTypeName,        "De-esser",        "soften harsh S and SH sounds in a voice" },
-        { te::ReverbPlugin::xmlTypeName,     "Reverb",          "a room on this track only" },
+        { RoomReverbPlugin::xmlTypeName,     "Room reverb",     "a real room on this track only: plate, church, hall..." },
+        { te::ReverbPlugin::xmlTypeName,     "Simple reverb",   "the older, lighter reverb" },
         { te::DelayPlugin::xmlTypeName,      "Delay (echo)",    "echoes" },
         { te::ChorusPlugin::xmlTypeName,     "Chorus",          "wider, shimmering keys and guitars" },
         { te::PhaserPlugin::xmlTypeName,     "Phaser",          "swirling sound" },
@@ -195,6 +220,12 @@ te::Plugin::Ptr createBuiltIn (te::Edit& edit, const juce::String& type)
     {
         d->lengthMs = juce::roundToInt (60000.0 / tempoAtStart (edit) * 0.75);
         d->mixValue = 0.25f;
+    }
+    if (auto* rr = dynamic_cast<RoomReverbPlugin*> (p.get()))
+    {
+        rr->room.setParameter (0.0f, juce::dontSendNotification);         // a vocal plate on one track
+        rr->wetDb.setParameter (-12.0f, juce::dontSendNotification);
+        rr->dryDb.setParameter (0.0f, juce::dontSendNotification);
     }
     return p;
 }
@@ -288,6 +319,15 @@ namespace
         if (type == te::EqualiserPlugin::xmlTypeName)  return eq;
         if (type == te::CompressorPlugin::xmlTypeName) return comp;
         if (type == te::ReverbPlugin::xmlTypeName)     return reverb;
+        static const std::vector<Preset> rooms {
+            { "Vocal plate (lead vocal)",       { { "room", 0 }, { "length", 1.0f }, { "pre-delay", 30 }, { "tone", 0.6f }, { "low cut freq", 200 } } },
+            { "Studio room (tight, close)",     { { "room", 1 }, { "length", 1.0f }, { "pre-delay", 5 },  { "tone", 0.5f }, { "low cut freq", 120 } } },
+            { "Chapel (small church)",          { { "room", 2 }, { "length", 1.0f }, { "pre-delay", 15 }, { "tone", 0.5f }, { "low cut freq", 150 } } },
+            { "Church (warm, clear words)",     { { "room", 3 }, { "length", 0.8f }, { "pre-delay", 25 }, { "tone", 0.5f }, { "low cut freq", 150 } } },
+            { "Concert hall (choir, strings)",  { { "room", 4 }, { "length", 1.0f }, { "pre-delay", 25 }, { "tone", 0.5f }, { "low cut freq", 120 } } },
+            { "Cathedral (huge, slow songs)",   { { "room", 5 }, { "length", 1.0f }, { "pre-delay", 35 }, { "tone", 0.4f }, { "low cut freq", 180 } } },
+        };
+        if (type == RoomReverbPlugin::xmlTypeName)     return rooms;
         if (type == DeEsserPlugin::xmlTypeName)        return deess;
         return none;
     }
@@ -318,6 +358,8 @@ namespace
                 slider.setSkewFactorFromMidPoint (1.0);
             else if (id == "threshold")
                 slider.setSkewFactorFromMidPoint (0.25);
+            if (id == "room")
+                slider.setRange (range.getStart(), range.getEnd(), 1.0);      // one room or the next, nothing between
             slider.setValue (p.getCurrentValue(), juce::dontSendNotification);
             slider.setDoubleClickReturnValue (true, p.getDefaultValue().value_or (range.getStart()));
             slider.onDragStart = [this] { param->getEdit().getUndoManager().beginNewTransaction(); };
@@ -460,7 +502,39 @@ namespace
                 addAndMakeVisible (*meter);
             }
 
-            const auto extra = (dynamic_cast<te::DelayPlugin*> (&p) != nullptr ? 70 : 0) + (meter != nullptr ? 36 : 0);
+            // Room reverb: a recording of a real room instead of the built-in one
+            if (auto* rr = dynamic_cast<RoomReverbPlugin*> (&p))
+            {
+                roomPlugin = rr;
+                loadRoom.setButtonText ("Load a room recording...");
+                loadRoom.setTooltip ("A WAV impulse response: the recorded answer of a real church, hall or studio to one click");
+                loadRoom.onClick = [this]
+                {
+                    chooser = std::make_unique<juce::FileChooser> ("Choose a room recording (WAV impulse response)", juce::File(), "*.wav;*.aif;*.aiff;*.flac");
+                    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+                    {
+                        const auto f = fc.getResult();
+                        if (f == juce::File() || roomPlugin == nullptr) return;
+                        const auto problem = roomPlugin->loadRoomFile (f);
+                        roomStatus.setText (problem.isNotEmpty() ? problem : "Room: " + f.getFileNameWithoutExtension(), juce::dontSendNotification);
+                    });
+                };
+                builtInRoom.setButtonText ("Built-in room");
+                builtInRoom.onClick = [this]
+                {
+                    if (roomPlugin == nullptr) return;
+                    roomPlugin->useBuiltInRoom();
+                    roomStatus.setText ("Room: the built-in one chosen above", juce::dontSendNotification);
+                };
+                const juce::String file = rr->roomFile.get();
+                roomStatus.setText (file.isNotEmpty() ? "Room: " + juce::File (file).getFileNameWithoutExtension() + " (a recording)"
+                                                      : juce::String ("Room: the built-in one chosen above"), juce::dontSendNotification);
+                roomStatus.setFont (juce::FontOptions (12.5f));
+                roomStatus.setColour (juce::Label::textColourId, juce::Colour (0xffd4a843));
+                for (auto* c : std::initializer_list<juce::Component*> { &loadRoom, &builtInRoom, &roomStatus }) addAndMakeVisible (c);
+            }
+
+            const auto extra = (dynamic_cast<te::DelayPlugin*> (&p) != nullptr ? 70 : 0) + (meter != nullptr ? 36 : 0) + (roomPlugin != nullptr ? 66 : 0);
             setSize (520, 70 + rows.size() * 30 + extra);
         }
 
@@ -496,6 +570,16 @@ namespace
                 r.removeFromTop (6);
                 meter->setBounds (r.removeFromTop (28));
             }
+            if (roomPlugin != nullptr)
+            {
+                r.removeFromTop (8);
+                auto row = r.removeFromTop (28);
+                loadRoom.setBounds (row.removeFromLeft (200));
+                row.removeFromLeft (8);
+                builtInRoom.setBounds (row.removeFromLeft (130));
+                r.removeFromTop (4);
+                roomStatus.setBounds (r.removeFromTop (24));
+            }
         }
 
     private:
@@ -506,6 +590,10 @@ namespace
         juce::Slider delayTime;
         juce::ComboBox tempoNotes, presetBox;
         std::unique_ptr<ReductionMeter> meter;
+        RoomReverbPlugin* roomPlugin = nullptr;
+        juce::TextButton loadRoom, builtInRoom;
+        juce::Label roomStatus;
+        std::unique_ptr<juce::FileChooser> chooser;
     };
 }
 

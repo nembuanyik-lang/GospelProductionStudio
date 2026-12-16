@@ -243,6 +243,7 @@ void restore (te::WaveAudioClip& clip)
     clip.state.removeProperty (origId, &clip.edit.getUndoManager());
     if (original.existsAsFile())
         clip.getSourceFileReference().setToFile (original, te::SourceFileReference::PathStyle::chooseBest, false);
+        clip.state.removeProperty ("gpsBreathsSource", &clip.edit.getUndoManager());
 }
 
 void remove (te::WaveAudioClip& clip, std::function<void (bool, const juce::String&)> done)
@@ -356,6 +357,7 @@ void remove (te::WaveAudioClip& clip, std::function<void (bool, const juce::Stri
                 um->beginNewTransaction ("Remove the band that leaked in");
                 wc->state.setProperty (origId, source.getFullPathName(), um);
                 wc->getSourceFileReference().setToFile (dest, te::SourceFileReference::PathStyle::chooseBest, false);
+                wc->state.removeProperty ("gpsBreathsSource", &wc->edit.getUndoManager());
                 AudioEdit::prepare (*wc);
                 report.clear();
                 report << "The band's copy in this recording is about " << juce::roundToInt (res.loweredDb) << " dB quieter now. "

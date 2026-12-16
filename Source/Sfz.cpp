@@ -1,4 +1,5 @@
 #include "Sfz.h"
+#include <set>
 
 namespace Sfz
 {
@@ -29,7 +30,9 @@ int noteNumberFromText (const juce::String& textIn)
 namespace
 {
     // Reads a file with #include and #define handled, comments removed.
-    juce::String preprocess (const juce::File& file, std::map<juce::String, juce::String>& defines, int depth = 0)
+    // #include paths are relative to the main .sfz file's folder (the SFZ standard); a path that is not
+    // found there is tried next to the including file.
+    juce::String preprocess (const juce::File& file, std::map<juce::String, juce::String>& defines, int depth = 0, juce::File rootDir = {})
     {
         if (depth > 8 || ! file.existsAsFile())
             return {};
@@ -63,32 +66,64 @@ namespace
             }
         }
 
-        for (auto line : juce::StringArray::fromLines (clean))
+        auto applyDefines = [&defines] (juce::String text)
         {
-            line = line.trim();
-            if (line.startsWith ("#define"))
-            {
-                auto rest = line.substring (7).trim();
-                const auto name = rest.upToFirstOccurrenceOf (" ", false, false).trim();
-                const auto value = rest.fromFirstOccurrenceOf (" ", false, false).trim();
-                if (name.startsWithChar ('$'))
-                    defines[name] = value;
-                continue;
-            }
-            if (line.startsWith ("#include"))
-            {
-                const auto name = line.fromFirstOccurrenceOf ("\"", false, false).upToLastOccurrenceOf ("\"", false, false);
-                out << preprocess (file.getParentDirectory().getChildFile (name.replaceCharacter ('\\', '/')), defines, depth + 1) << "\n";
-                continue;
-            }
-
             // Longest names first so $A does not replace part of $AB
             std::vector<std::pair<juce::String, juce::String>> sorted (defines.begin(), defines.end());
             std::sort (sorted.begin(), sorted.end(), [] (auto& a, auto& b) { return a.first.length() > b.first.length(); });
             for (const auto& [name, value] : sorted)
-                line = line.replace (name, value);
+                text = text.replace (name, value);
+            return text;
+        };
 
-            out << line << "\n";
+        // #define and #include can be anywhere on a line ("<region> #define $KEY 21 lokey=21 #include \"x.txt\"")
+        for (auto line : juce::StringArray::fromLines (clean))
+        {
+            juce::String rest = line.trim(), done;
+            while (rest.isNotEmpty())
+            {
+                const auto d = rest.indexOf ("#define"), inc = rest.indexOf ("#include");
+                const int at = d < 0 ? inc : inc < 0 ? d : juce::jmin (d, inc);
+                if (at < 0)
+                {
+                    done << applyDefines (rest);
+                    break;
+                }
+                done << applyDefines (rest.substring (0, at));
+                if (at == d)
+                {
+                    auto after = rest.substring (at + 7).trimStart();
+                    const auto name = after.upToFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf ("\t", false, false).trim();
+                    after = after.substring (name.length()).trimStart();
+                    // The value is one word, unless the rest of the line holds nothing else (then all of it)
+                    auto value = after.upToFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf ("\t", false, false);
+                    auto remainder = after.substring (value.length()).trimStart();
+                    if (remainder.isNotEmpty() && ! remainder.containsChar ('=') && ! remainder.containsChar ('<') && ! remainder.contains ("#"))
+                    {
+                        value = after.trim();
+                        remainder = {};
+                    }
+                    if (name.startsWithChar ('$'))
+                        defines[name] = applyDefines (value.trim());
+                    rest = remainder;
+                    done << " ";
+                }
+                else
+                {
+                    const auto open = rest.indexOfChar (at, '"');
+                    const auto close = open >= 0 ? rest.indexOfChar (open + 1, '"') : -1;
+                    if (open < 0 || close < 0) { rest = {}; break; }
+                    const auto name = applyDefines (rest.substring (open + 1, close));
+                    const auto root = rootDir == juce::File() ? file.getParentDirectory() : rootDir;
+                    auto target = root.getChildFile (name.replaceCharacter ('\\', '/'));
+                    if (! target.existsAsFile())
+                        target = file.getParentDirectory().getChildFile (name.replaceCharacter ('\\', '/'));
+                    out << done << "\n" << preprocess (target, defines, depth + 1, root) << "\n";
+                    done = {};
+                    rest = rest.substring (close + 1).trimStart();
+                }
+            }
+            out << done << "\n";
         }
         return out;
     }
@@ -189,7 +224,7 @@ namespace
 }
 
 //==============================================================================
-std::vector<ParsedRegion> parse (const juce::File& sfzFile, juce::StringArray& warnings)
+std::vector<ParsedRegion> parse (const juce::File& sfzFile, juce::StringArray& warnings, std::array<int, 128>* ccDefaults)
 {
     std::map<juce::String, juce::String> defines;
     const auto tokens = tokenise (preprocess (sfzFile, defines));
@@ -230,6 +265,19 @@ std::vector<ParsedRegion> parse (const juce::File& sfzFile, juce::StringArray& w
     flush();
 
     const auto defaultPath = control.count ("default_path") ? control["default_path"] : juce::String();
+
+    // Controllers' starting values (set_ccN, also set_hdccN as 0..1)
+    std::array<int, 128> ccStart {};
+    for (auto* header : { &control, &global })
+        for (auto& [k, v] : *header)
+        {
+            if (k.startsWith ("set_cc"))
+                ccStart[(size_t) juce::jlimit (0, 127, k.substring (6).getIntValue())] = juce::jlimit (0, 127, v.getIntValue());
+            else if (k.startsWith ("set_hdcc"))
+                ccStart[(size_t) juce::jlimit (0, 127, k.substring (8).getIntValue())] = juce::jlimit (0, 127, juce::roundToInt (v.getFloatValue() * 127.0f));
+        }
+    if (ccDefaults != nullptr)
+        *ccDefaults = ccStart;
     const auto noteOffset = (int) f (control, "note_offset", 0.0f) + 12 * (int) f (control, "octave_offset", 0.0f);
 
     // Key switches: keep only the default articulation
@@ -263,6 +311,70 @@ std::vector<ParsedRegion> parse (const juce::File& sfzFile, juce::StringArray& w
         const auto sampleName = o["sample"];
         if (sampleName.startsWithChar ('*')) { ++skipped; continue; }      // generated waves (*sine) not supported
 
+        // A key of -1 switches the region off (used for keyswitch placeholders)
+        if ((has (o, "key") && o["key"].trim() == "-1") || (has (o, "hikey") && o["hikey"].trim() == "-1")
+             || (has (o, "lokey") && o["lokey"].trim() == "-1" && ! has (o, "hikey")))
+            { ++skipped; continue; }
+        if (has (o, "sw_down") || has (o, "sw_up") || has (o, "sw_previous")) { ++skipped; continue; }
+
+        // Settings moved by a controller (ampeg_release_oncc72=2 ...) are taken at the controller's
+        // starting value (set_ccN). Controller 133 is the note number (ARIA), taken at the region's centre key.
+        {
+            static const juce::StringArray movable { "ampeg_attack", "ampeg_hold", "ampeg_decay", "ampeg_sustain", "ampeg_release",
+                                                     "ampeg_delay", "amp_veltrack", "volume", "tune", "pitch", "transpose" };
+            std::map<juce::String, float> add;
+            for (auto& [k, v] : o)
+            {
+                juce::String baseName;
+                int cc = -1;
+                if (k.contains ("_oncc"))
+                {
+                    baseName = k.upToFirstOccurrenceOf ("_oncc", false, false);
+                    cc = k.fromFirstOccurrenceOf ("_oncc", false, false).getIntValue();
+                }
+                else if (k.startsWith ("ampeg_") && k.matchesWildcard ("ampeg_*cc*", true) && ! k.contains ("curvecc"))
+                {
+                    baseName = k.upToLastOccurrenceOf ("cc", false, false);
+                    cc = k.fromLastOccurrenceOf ("cc", false, false).getIntValue();
+                }
+                if (baseName.endsWith ("_")) baseName = baseName.dropLastCharacters (1);
+                if (cc < 0 || ! movable.contains (baseName)) continue;
+
+                float value = 0.0f;
+                if (cc == 133)
+                {
+                    const auto keyText = has (o, "pitch_keycenter") ? o["pitch_keycenter"] : has (o, "key") ? o["key"] : juce::String();
+                    auto key = noteNumberFromText (keyText);
+                    if (key < 0) key = (note (o, "lokey", 0) + note (o, "hikey", 127)) / 2;
+                    value = (float) key / 127.0f;
+                }
+                else if (cc < 128)
+                    value = (float) ccStart[(size_t) cc] / 127.0f;
+
+                // The controller's curve (ARIA built-in curves 0-6)
+                const auto curveKey = baseName + "_curvecc" + juce::String (cc);
+                if (has (o, curveKey.toRawUTF8()))
+                {
+                    switch (o[curveKey].getIntValue())
+                    {
+                        case 1:  value = value * 2.0f - 1.0f; break;            // bipolar
+                        case 2:  value = 1.0f - value; break;                   // inverted
+                        case 3:  value = 1.0f - value * 2.0f; break;            // inverted bipolar
+                        case 4:  value = value * value; break;                  // concave
+                        case 5:  value = std::sqrt (value); break;              // convex
+                        case 6:  value = std::sqrt (1.0f - value); break;       // inverted convex
+                        default: break;
+                    }
+                }
+                add[baseName] += v.getFloatValue() * value;
+            }
+            for (auto& [name, delta] : add)
+            {
+                const float def = name == "ampeg_sustain" || name == "amp_veltrack" ? 100.0f : 0.0f;
+                o[name] = juce::String (f (o, name.toRawUTF8(), def) + delta);
+            }
+        }
+
         ParsedRegion pr;
         auto& r = pr.region;
         pr.sample = findFile (base, defaultPath + sampleName);
@@ -283,10 +395,79 @@ std::vector<ParsedRegion> parse (const juce::File& sfzFile, juce::StringArray& w
         r.tune = f (o, "tune", f (o, "pitch", 0.0f));
         r.transpose = f (o, "transpose", 0.0f);
         r.keytrack = f (o, "pitch_keytrack", 100.0f);
-        r.volume = f (o, "volume", 0.0f) + (has (o, "amplitude") ? juce::Decibels::gainToDecibels (f (o, "amplitude", 100.0f) / 100.0f) : 0.0f);
+        r.volume = f (o, "volume", 0.0f) + f (o, "global_volume", 0.0f) + f (o, "master_volume", 0.0f) + f (o, "group_volume", 0.0f);
+        for (auto* amp : { "amplitude", "global_amplitude", "master_amplitude", "group_amplitude" })
+            if (has (o, amp))
+                r.volume += juce::Decibels::gainToDecibels (juce::jmax (0.001f, f (o, amp, 100.0f) / 100.0f));
+        r.ampKeytrack = f (o, "amp_keytrack", 0.0f);
+        r.ampKeycenter = note (o, "amp_keycenter", 60);
+
+        // Velocity curve points amp_velcurve_N
+        for (auto& [k, v] : o)
+            if (k.startsWith ("amp_velcurve_"))
+                r.velCurve.push_back ({ juce::jlimit (0, 127, k.substring (13).getIntValue()), juce::jlimit (0.0f, 1.0f, v.getFloatValue()) });
+        if (! r.velCurve.empty())
+        {
+            std::sort (r.velCurve.begin(), r.velCurve.end());
+            if (r.velCurve.front().first > 0)   r.velCurve.insert (r.velCurve.begin(), { 0, 0.0f });
+            if (r.velCurve.back().first < 127)  r.velCurve.push_back ({ 127, 1.0f });
+        }
+
+        // Crossfades
+        r.xfinLoVel  = (int) f (o, "xfin_lovel", 0.0f);   r.xfinHiVel  = (int) f (o, "xfin_hivel", 0.0f);
+        r.xfoutLoVel = (int) f (o, "xfout_lovel", 127.0f); r.xfoutHiVel = (int) f (o, "xfout_hivel", 127.0f);
+        r.xfinLoKey  = note (o, "xfin_lokey", 0);  r.xfinHiKey  = note (o, "xfin_hikey", 0);
+        r.xfoutLoKey = note (o, "xfout_lokey", 127); r.xfoutHiKey = note (o, "xfout_hikey", 127);
+        r.xfPower = ! (has (o, "xf_velcurve") && o["xf_velcurve"] == "gain");
+
+        // Filter
+        if (has (o, "cutoff"))
+        {
+            const auto type = has (o, "fil_type") ? o["fil_type"] : (has (o, "filtype") ? o["filtype"] : juce::String ("lpf_2p"));
+            using F = Region::Filter;
+            r.filter = type == "lpf_1p" ? F::lowpass1 : type.startsWith ("lpf") ? F::lowpass2
+                     : type == "hpf_1p" ? F::highpass1 : type.startsWith ("hpf") ? F::highpass2
+                     : type.startsWith ("bpf") ? F::bandpass : F::lowpass2;
+            r.cutoff = juce::jlimit (10.0f, 20000.0f, f (o, "cutoff", 20000.0f));
+            r.resonance = juce::jlimit (0.0f, 24.0f, f (o, "resonance", 0.0f));
+            r.filKeytrack = f (o, "fil_keytrack", 0.0f);
+            r.filKeycenter = note (o, "fil_keycenter", 60);
+            r.filVeltrack = f (o, "fil_veltrack", 0.0f);
+        }
+
+        // Controller conditions (the sustain pedal's are handled above) and controller crossfades
+        std::map<int, std::pair<int, int>> ranges;
+        for (auto& [k, v] : o)
+        {
+            const bool lo = k.startsWith ("locc"), hi = k.startsWith ("hicc");
+            if (lo || hi)
+            {
+                const auto cc = k.substring (4).getIntValue();
+                if (cc == 64 || ! k.substring (4).containsOnly ("0123456789")) continue;
+                auto& rg = ranges.emplace (cc, std::make_pair (0, 127)).first->second;
+                (lo ? rg.first : rg.second) = juce::jlimit (0, 127, v.getIntValue());
+            }
+            for (auto* prefix : { "xfin_locc", "xfin_hicc", "xfout_locc", "xfout_hicc" })
+                if (k.startsWith (prefix))
+                {
+                    const auto cc = juce::jlimit (0, 127, k.substring ((int) strlen (prefix)).getIntValue());
+                    const bool in = k.startsWith ("xfin");
+                    auto it = std::find_if (r.ccFades.begin(), r.ccFades.end(), [&] (auto& fd) { return fd.cc == cc && fd.fadeIn == in; });
+                    if (it == r.ccFades.end()) { r.ccFades.push_back ({ cc, in ? 0 : 127, in ? 0 : 127, in }); it = r.ccFades.end() - 1; }
+                    (k.contains ("_lo") ? it->lo : it->hi) = juce::jlimit (0, 127, v.getIntValue());
+                }
+        }
+        for (auto& [cc, rg] : ranges)
+            if (rg.first > 0 || rg.second < 127)
+                r.ccRanges.push_back ({ cc, rg.first, rg.second });
         r.pan = f (o, "pan", 0.0f);
         r.ampVeltrack = f (o, "amp_veltrack", 100.0f);
         r.attack = f (o, "ampeg_attack", 0.0f);
+        r.vel2attack  = f (o, "ampeg_vel2attack", 0.0f);
+        r.vel2hold    = f (o, "ampeg_vel2hold", 0.0f);
+        r.vel2decay   = f (o, "ampeg_vel2decay", 0.0f);
+        r.vel2sustain = f (o, "ampeg_vel2sustain", 0.0f);
+        r.vel2release = f (o, "ampeg_vel2release", 0.0f);
         r.hold = f (o, "ampeg_hold", 0.0f);
         r.decay = f (o, "ampeg_decay", 0.0f);
         r.sustain = f (o, "ampeg_sustain", 100.0f);
@@ -298,6 +479,7 @@ std::vector<ParsedRegion> parse (const juce::File& sfzFile, juce::StringArray& w
         r.loopEnd = has (o, "loop_end") || has (o, "loopend") ? (juce::int64) f (o, "loop_end", f (o, "loopend", -1.0f)) : -1;
 
         const auto loop = has (o, "loop_mode") ? o["loop_mode"] : (has (o, "loopmode") ? o["loopmode"] : juce::String());
+        r.loopModeGiven = loop.isNotEmpty();
         r.loopMode = loop == "one_shot" ? LoopMode::oneShot
                    : loop == "loop_continuous" ? LoopMode::continuous
                    : loop == "loop_sustain" ? LoopMode::sustain : LoopMode::none;
@@ -320,13 +502,13 @@ std::vector<ParsedRegion> parse (const juce::File& sfzFile, juce::StringArray& w
 }
 
 //==============================================================================
-InstrumentPtr load (const juce::File& sfzFile, std::atomic<bool>* cancel)
+InstrumentPtr load (const juce::File& sfzFile, std::atomic<bool>* cancel, std::atomic<float>* progress)
 {
     auto inst = std::make_shared<Instrument>();
     inst->file = sfzFile;
     inst->name = sfzFile.getFileNameWithoutExtension();
 
-    const auto parsed = parse (sfzFile, inst->warnings);
+    const auto parsed = parse (sfzFile, inst->warnings, &inst->ccDefaults);
     if (parsed.empty())
         return nullptr;
 
@@ -336,10 +518,13 @@ InstrumentPtr load (const juce::File& sfzFile, std::atomic<bool>* cancel)
     std::map<juce::String, int> sampleIndex;
     juce::AudioBuffer<float> temp;
 
+    int done = 0;
     for (const auto& pr : parsed)
     {
         if (cancel != nullptr && cancel->load())
             return nullptr;
+        if (progress != nullptr)
+            progress->store ((float) done++ / (float) parsed.size());
 
         const auto path = pr.sample.getFullPathName();
         auto it = sampleIndex.find (path);
@@ -401,7 +586,7 @@ InstrumentPtr load (const juce::File& sfzFile, std::atomic<bool>* cancel)
             r.loopEnd = s.loopEnd > 0 ? s.loopEnd : s.length - 1;
         }
         // Samples with their own loop and no loop_mode loop by default (SFZ rule)
-        if (r.loopMode == LoopMode::none && s.loopEnd > s.loopStart && s.loopStart >= 0)
+        if (r.loopMode == LoopMode::none && ! r.loopModeGiven && s.loopEnd > s.loopStart && s.loopStart >= 0)
         {
             r.loopMode = LoopMode::continuous;
             r.loopStart = s.loopStart;
@@ -413,6 +598,27 @@ InstrumentPtr load (const juce::File& sfzFile, std::atomic<bool>* cancel)
     if (inst->regions.empty())
         return nullptr;
     return inst;
+}
+
+Estimate estimate (const juce::File& sfzFile)
+{
+    Estimate e;
+    const auto parsed = parse (sfzFile, e.warnings);
+    e.regions = (int) parsed.size();
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::set<juce::String> seen;
+    for (const auto& pr : parsed)
+    {
+        const auto path = pr.sample.getFullPathName();
+        if (! seen.insert (path).second)
+            continue;
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (pr.sample));
+        if (reader == nullptr) { ++e.missing; continue; }
+        ++e.samples;
+        e.bytes += (juce::int64) reader->lengthInSamples * juce::jlimit (1, 2, (int) reader->numChannels) * 2;
+    }
+    return e;
 }
 
 //==============================================================================
@@ -481,9 +687,14 @@ void Library::request (const juce::File& sfzFile, std::function<void (Instrument
             return;     // already loading
     }
 
-    pool.addJob ([this, sfzFile, key, extra, withExtra]
+    auto prog = std::make_shared<std::atomic<float>> (0.0f);
     {
-        auto inst = load (sfzFile);
+        const juce::ScopedLock sl (lock);
+        progress[sfzFile.getFullPathName()] = prog;
+    }
+    pool.addJob ([this, sfzFile, key, extra, withExtra, prog]
+    {
+        auto inst = load (sfzFile, nullptr, prog.get());
         if (withExtra && inst != nullptr)
             inst = addMissingKeys (inst, load (extra));
 
@@ -493,6 +704,7 @@ void Library::request (const juce::File& sfzFile, std::function<void (Instrument
             cache[key] = inst;
             callbacks.swap (waiting[key]);
             waiting.erase (key);
+            progress.erase (sfzFile.getFullPathName());
         }
 
         juce::MessageManager::callAsync ([callbacks, inst]
@@ -515,6 +727,13 @@ void Library::forget (const juce::File& sfzFile)
         else
             ++it;
     }
+}
+
+float Library::getProgress (const juce::File& sfzFile)
+{
+    const juce::ScopedLock sl (lock);
+    auto it = progress.find (sfzFile.getFullPathName());
+    return it != progress.end() ? it->second->load() : -1.0f;
 }
 
 juce::int64 Library::getMemoryInUse()

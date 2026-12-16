@@ -234,6 +234,7 @@ bool apply (te::WaveAudioClip& clip, float strength, juce::String& report)
 
     auto* um = &clip.edit.getUndoManager();
     clip.state.setProperty (origId, original.getFullPathName(), um);
+    clip.state.removeProperty ("gpsBreathsSource", um);     // softer breaths were made from the old version
     clip.getSourceFileReference().setToFile (dest, te::SourceFileReference::PathStyle::chooseBest, false);
     AudioEdit::prepare (clip);
 
@@ -252,6 +253,7 @@ void remove (te::WaveAudioClip& clip)
     if (! isCleaned (clip)) return;
     const juce::File original (clip.state[origId].toString());
     clip.state.removeProperty (origId, &clip.edit.getUndoManager());
+    clip.state.removeProperty ("gpsBreathsSource", &clip.edit.getUndoManager());
     if (original.existsAsFile())
         clip.getSourceFileReference().setToFile (original, te::SourceFileReference::PathStyle::chooseBest, false);
 }

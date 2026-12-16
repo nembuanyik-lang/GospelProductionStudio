@@ -40,6 +40,7 @@ private:
 
     juce::TextButton newButton    { "+ New Song" };
     juce::TextButton psalmistButton { "Psalmist" };
+    juce::TextButton backupButton { "Backup" };
     juce::TextEditor searchBox;
     juce::ComboBox   statusFilter, themeFilter;
     juce::ListBox    list         { "Songs", this };

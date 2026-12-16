@@ -28,6 +28,10 @@ namespace Instruments
 
     const Choice* find (const juce::String& id)
     {
+        // An SFZ file you chose (1.14): not in the lists, it is opened with "Load an SFZ instrument..."
+        static const Choice sfzFile { "sfz", "SFZ instrument (your file)", "Your sounds", Kind::sampler, "", "" };
+        if (id == sfzFile.id)
+            return &sfzFile;
         for (const auto& c : all())
             if (id == c.id)
                 return &c;

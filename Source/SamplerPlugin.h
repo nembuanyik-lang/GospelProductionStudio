@@ -50,6 +50,7 @@ public:
     juce::CachedValue<juce::String> instrumentId;
     juce::CachedValue<float> volumeDb, tone, releaseScale;
     juce::CachedValue<int> touch;                  // 0 light, 1 normal, 2 firm
+    juce::CachedValue<juce::String> sfzPath;       // instrument "sfz": an SFZ file you chose
 
     enum class Status { loading, ready, notInstalled, failed };
     Status getStatus() const                                     { return status; }
@@ -59,6 +60,11 @@ public:
 
     void reloadInstrument();
     bool isMySounds() const                                      { return instrumentId.get() == "mysounds"; }
+    bool isSfzFile() const                                       { return instrumentId.get() == "sfz"; }
+    juce::File getSfzFile() const;
+    float getLoadProgress() const;                               // 0..1 while loading
+    juce::StringArray getWarnings() const;
+    int getRegionCount() const;
     bool isGuitar() const                                        { return guitarSound.load() >= 0; }
     bool isPercussion() const                                    { return percussionMode.load() >= 0; }
     bool hasBuiltInSound() const                                 { return isGuitar() || isPercussion() || drumKit.load(); }
@@ -74,9 +80,15 @@ private:
         float gainL = 1.0f, gainR = 1.0f;
         enum class Stage { attack, hold, decay, sustain, release, kill } stage = Stage::attack;
         float env = 0.0f, envStep = 0.0f, sustainLevel = 1.0f, releaseCoef = 0.999f;
+        float holdSeconds = 0.0f, decaySeconds = 0.0f;     // this note's (velocity can change them)
         int stageSamples = 0;
         bool keyDown = true, sustained = false;
         juce::uint64 startTime = 0;
+
+        // The region's filter (state-variable, set when the note starts)
+        int filterMode = 0;                    // 0 none, 1 one-pole low, 2 low, 3 one-pole high, 4 high, 5 band
+        float fa1 = 0, fa2 = 0, fa3 = 0, fk = 0, fOnePole = 0;
+        float ic1[2] {}, ic2[2] {}, op[2] {};
     };
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -104,6 +116,7 @@ private:
     std::array<int, 128> noteVelocity {};
     juce::uint64 sampleClock = 0;
     bool pedalDown = false;
+    std::array<int, 128> ccValues {};
     float pitchBend = 0.0f;
     juce::Random random;
 

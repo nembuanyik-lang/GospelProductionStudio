@@ -5,6 +5,9 @@
 #include "OrganPlugin.h"
 #include "RhodesPlugin.h"
 #include "BassPlugin.h"
+#include "RoomReverbPlugin.h"
+#include "SfzFiles.h"
+#include "Backup.h"
 #include "GuitarPlugin.h"
 #include "Percussion.h"
 #include "ClickSounds.h"
@@ -176,6 +179,7 @@ StudioEngine::StudioEngine()
     engine.getPluginManager().createBuiltInType<MasterPlugin>();
     engine.getPluginManager().createBuiltInType<VocalTunePlugin>();
     engine.getPluginManager().createBuiltInType<DeEsserPlugin>();
+    engine.getPluginManager().createBuiltInType<RoomReverbPlugin>();
     engine.getPluginManager().createBuiltInType<AnalyserPlugin>();
 
     auto& dm = engine.getDeviceManager();
@@ -494,6 +498,7 @@ juce::String StudioEngine::trackNameFor (const juce::String& id)
     if (id == "balafon")                                       return "Balafon";
     if (id == "mysounds")                                      return "My Sounds";
     if (id == "studioKeys")                                    return "Keys";
+    if (id == "sfz")                                           return "Instrument";
     if (auto* c = Instruments::find (id))                       return c->group;
     return "Instrument";
 }
@@ -749,6 +754,46 @@ void StudioEngine::setInstrument (te::AudioTrack& track, const juce::String& ins
         if (auto* pc = dynamic_cast<PercussionPlugin*> (plugin.get()))
             pc->mode = instrumentId == "balafon" ? 1 : 0;
         track.pluginList.insertPlugin (plugin, 0, nullptr);
+    }
+}
+
+void StudioEngine::setSfzInstrument (te::AudioTrack& track, const juce::File& file)
+{
+    if (! file.existsAsFile())
+        return;
+
+    // Named after the instrument when the name was automatic (or the previous SFZ's name)
+    auto* old = dynamic_cast<SamplerPlugin*> (getInstrumentPlugin (track));
+    const bool autoName = hasAutomaticName (track)
+                           || (old != nullptr && old->isSfzFile()
+                                && track.getName().startsWith (SfzFiles::displayName (old->getSfzFile())));
+
+    if (old == nullptr)
+    {
+        for (auto* p : track.pluginList.getPlugins())
+            if (isInstrumentPlugin (*p))
+                p->deleteFromParent();
+        if (auto plugin = track.edit.getPluginCache().createNewPlugin (SamplerPlugin::xmlTypeName, {}))
+        {
+            if (auto* s = dynamic_cast<SamplerPlugin*> (plugin.get()))
+            {
+                s->sfzPath = file.getFullPathName();
+                s->instrumentId = "sfz";
+            }
+            track.pluginList.insertPlugin (plugin, 0, nullptr);
+        }
+    }
+    else
+    {
+        old->sfzPath = file.getFullPathName();
+        old->instrumentId = "sfz";
+    }
+
+    if (autoName)
+    {
+        const auto unique = uniqueTrackName (track.edit, SfzFiles::displayName (file), &track);
+        if (track.getName() != unique)
+            track.setName (unique);
     }
 }
 
@@ -1012,7 +1057,10 @@ void StudioEngine::closeSong()
 void StudioEngine::save()
 {
     if (edit != nullptr && openSongId.isNotEmpty())
+    {
         te::EditFileOperations (*edit).save (false, true, false);
+        Backup::songSaved (getSongFile().getParentDirectory());
+    }
 }
 
 void StudioEngine::autosaveIfChanged()

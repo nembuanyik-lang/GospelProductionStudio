@@ -1,3 +1,4 @@
+#include "Backup.h"
 #include "SongListPanel.h"
 
 //==============================================================================
@@ -20,6 +21,9 @@ SongListPanel::SongListPanel (SongLibrary& lib)
     psalmistButton.setTooltip ("Bring songs in from Psalmist on your phone, or send this song back to it");
     psalmistButton.onClick = [this] { if (onPsalmist) onPsalmist(); };
     addAndMakeVisible (psalmistButton);
+    backupButton.setTooltip ("Copy every song to a USB drive or your Google Drive folder, automatically after each save");
+    backupButton.onClick = [this] { Backup::showWindow (library); };
+    addAndMakeVisible (backupButton);
 
     searchBox.setTextToShowWhenEmpty ("Search title, lyrics, scripture...", StudioColours::textDim);
     searchBox.onTextChange = [this] { refresh(); };
@@ -216,8 +220,10 @@ void SongListPanel::resized()
 
     {
         auto row = area.removeFromTop (40);
-        psalmistButton.setBounds (row.removeFromRight (96));
-        row.removeFromRight (8);
+        psalmistButton.setBounds (row.removeFromRight (90));
+        row.removeFromRight (6);
+        backupButton.setBounds (row.removeFromRight (80));
+        row.removeFromRight (6);
         newButton.setBounds (row);
     }
     area.removeFromTop (12);

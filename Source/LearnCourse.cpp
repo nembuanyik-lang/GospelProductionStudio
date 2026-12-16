@@ -223,6 +223,9 @@ namespace Learn
                     task ("\"+ Section\" adds a section at the playhead; double-clicking in the lane does the same. Drag a section's edge to make it longer or shorter, and right-click it to rename it.",
                           "+ Section", "studio", "Make sure the song has at least two sections.",
                           [] (const Context& c) { return c.timelineSectionCount() >= 2; }),
+                    read ("No room? Adding a section where one already is moves the rest of the song later, chords, band and recordings together. "
+                          "For an intro: \"+ Section\" > \"Intro with the chords of the end of the chorus\". To put a bridge before the last chorus: right-click that chorus > "
+                          "\"Insert a section before this one\". Then press Make the band.", "+ Section", "studio"),
                 } });
 
                 mod.lessons.push_back ({ "4.2", "Make the band",
@@ -692,6 +695,37 @@ namespace Learn
                     read ("Your piano, bass, organ and guitar notes after that point move to the new key by themselves; drums stay as they are. \"Make the band\" again also plays each part of the song in its own key."),
                     read ("Recordings (voices, guitar) cannot change key: record them after setting the key change, or sing those lines again. Plan the key change before you record."),
                     read ("A good lift: the bar before the change, put the 5 chord of the NEW key (a chord's right-click menu has \"Key change from here\" too). To undo, right-click there again and \"Remove the key change here\", or press Undo."),
+                } });
+
+                mod.lessons.push_back ({ "11.15", "Real rooms: the room reverb",
+                    "Reverb is the room your song lives in. A real church makes a voice sound warm and big; a cheap reverb makes it sound metallic. The app now builds real rooms: a plate, a studio, a chapel, a church, a concert hall and a cathedral.", 6, "practice:studio",
+                {
+                    read ("Open the Mixer. Each track has a Reverb send: turn it up on the voice and the piano, keep it low on the bass and the kick (they get muddy in a big room)."),
+                    read ("The \"Reverb (shared)\" track holds the Room reverb. Double-click it. Start with the preset \"Church (warm, clear words)\"."),
+                    read ("Length: if the words blur into each other, make it shorter. Pre-delay 20 to 40 ms keeps the voice in front of the room. Low cut at 150 Hz or more stops the room from booming."),
+                    read ("Tone: darker for a soft ballad, brighter for a praise song. Width 0 puts the room in the middle; 1 spreads it wide."),
+                    read ("A real room: \"Load a room recording...\" takes a WAV impulse response, the recorded answer of a real church or hall to one click. Free ones exist online (for example the OpenAIR library). \"Built-in room\" goes back."),
+                    read ("Listen: play the chorus with the send at 0, then turn it up slowly until you just hear the room, then a little less. Too much reverb is the most common beginner mistake."),
+                } });
+
+                mod.lessons.push_back ({ "11.16", "SFZ instruments: free pianos, strings and orchestras",
+                    "Musicians around the world share sampled instruments in the SFZ format: real pianos, strings, brass, whole orchestras, many of them free. The app plays them on any track.", 8, "practice:studio",
+                {
+                    read ("On a track, right-click the name > Change instrument > \"Free SFZ instruments to download...\". Next to Splendid Grand Piano (77 MB, light enough for any laptop) press \"Download and install\"."),
+                    read ("The button counts the megabytes. When it is done the piano is unpacked on this computer and put on your track by itself."),
+                    read ("Instruments from elsewhere: download, unzip ALL of it into a folder that will stay, then Change instrument > \"Load an SFZ instrument...\" and choose the .sfz file."),
+                    read ("Play softly and hard: good SFZ pianos have several recordings for each loudness. Volume, Tone, Release and Touch in the Instrument window work as for the built-in pianos."),
+                    read ("Next time it is in the list under \"SFZ instruments (your downloads)\". For a ballad, add VSCO 2 strings on a new track (\"+ Track\" > \"SFZ instrument\") and hold long chords under the piano."),
+                    read ("Trumpets, horns, strings and choir: in the same list, \"Orchestra: brass, strings and choir\" (1.3 GB once). After it installs, choose Trumpets, Brass Section (stabs), String Section, Choir (aahs)... on any track. Play harder for brighter brass."),
+                    read ("Licences: CC0 and public domain need nothing; CC BY means you name the creator in your song notes when you publish."),
+                } });
+
+                mod.lessons.push_back ({ "11.17", "Repeat a section and keep a backup",
+                    "Two habits of a working producer: build the song by repeating sections, and never keep your only copy on one laptop.", 5, "practice:studio",
+                {
+                    read ("Sing the chorus twice: right-click the section name Chorus at the top of the song > \"Repeat this section after itself\" (or click it and press Ctrl+D). The second chorus comes with its chords, band, recordings and key change; the bridge and outro move later."),
+                    read ("Then change only what should be different: for example, record a new lead for the second chorus, or lift its key."),
+                    read ("Backup: Song Library > \"Backup\" > choose a USB drive or your Google Drive folder. From then on every save is copied there by itself. Check the \"Last backup\" line now and then."),
                 } });
 
                 m.push_back (std::move (mod));

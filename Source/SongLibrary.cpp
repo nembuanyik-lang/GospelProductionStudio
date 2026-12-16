@@ -1,4 +1,5 @@
 #include "SongLibrary.h"
+#include "Backup.h"
 
 //==============================================================================
 SongLibrary::SongLibrary()
@@ -94,6 +95,7 @@ void SongLibrary::remove (const juce::String& id)
 bool SongLibrary::save (const Song& song)
 {
     const auto folder = getSongFolder (song.id);
+    Backup::songSaved (folder);
     folder.createDirectory();
 
     const auto target = folder.getChildFile ("song.json");

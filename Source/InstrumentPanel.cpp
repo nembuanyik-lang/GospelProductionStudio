@@ -1,5 +1,6 @@
 #include "Dialogs.h"
 #include "InstrumentPanel.h"
+#include "SfzFiles.h"
 #include "OrganPlugin.h"
 #include "RhodesPlugin.h"
 #include "BassPlugin.h"
@@ -267,20 +268,42 @@ namespace
         PanelContent (StudioEngine& e, te::AudioTrack& t) : engine (e), track (&t)
         {
             instrumentBox.setTooltip ("Instrument for this track");
-            int id = 1;
-            juce::String lastGroup;
-            for (const auto& c : Instruments::all())
-            {
-                if (lastGroup != c.group)
-                {
-                    instrumentBox.addSectionHeading (c.group);
-                    lastGroup = c.group;
-                }
-                instrumentBox.addItem (c.name, id++);
-            }
+            fillInstrumentBox();
             instrumentBox.onChange = [this]
             {
-                const auto i = instrumentBox.getSelectedId() - 1;
+                const auto sel = instrumentBox.getSelectedId();
+                if (sel == 900 || (sel >= 1000 && sel < 1100) || (sel >= 1200 && sel < 1300))
+                {
+                    juce::Component::SafePointer<PanelContent> safe (this);
+                    auto apply = [safe] (const juce::File& f)
+                    {
+                        if (safe == nullptr || safe->track == nullptr) return;
+                        safe->track->edit.getUndoManager().beginNewTransaction();
+                        safe->engine.setSfzInstrument (*safe->track, f);
+                        safe->rebuild();
+                    };
+                    const auto list = SfzFiles::recent();
+                    rebuild();      // shows the current instrument again until the new one is chosen
+                    const auto choices = SfzFiles::installedChoices();
+                    if (sel == 900)                                                 SfzFiles::choose (this, apply);
+                    else if (sel >= 1200 && sel - 1200 < (int) choices.size())      SfzFiles::check (this, choices[(size_t) (sel - 1200)].file, apply);
+                    else if (sel < 1100 && sel - 1000 < list.size())                SfzFiles::check (this, list[sel - 1000], apply);
+                    return;
+                }
+                if (sel == 901)
+                {
+                    rebuild();
+                    juce::Component::SafePointer<PanelContent> safe (this);
+                    SfzFiles::showFreeInstruments ([safe] (const juce::File& f)
+                    {
+                        if (safe == nullptr || safe->track == nullptr) return;
+                        safe->track->edit.getUndoManager().beginNewTransaction();
+                        safe->engine.setSfzInstrument (*safe->track, f);
+                        safe->rebuild();
+                    });
+                    return;
+                }
+                const auto i = sel - 1;
                 if (! juce::isPositiveAndBelow (i, (int) Instruments::all().size()) || track == nullptr)
                     return;
                 track->edit.getUndoManager().beginNewTransaction();
@@ -321,10 +344,23 @@ namespace
             bass = dynamic_cast<BassPlugin*> (plugin.get());
             sampler = dynamic_cast<SamplerPlugin*> (plugin.get());
 
+            fillInstrumentBox();
             const auto currentId = StudioEngine::getInstrumentId (*track);
             for (size_t i = 0; i < Instruments::all().size(); ++i)
                 if (currentId == Instruments::all()[i].id)
                     instrumentBox.setSelectedId ((int) i + 1, juce::dontSendNotification);
+            if (sampler != nullptr && sampler->isSfzFile())
+            {
+                const auto list = SfzFiles::recent();
+                const auto choices = SfzFiles::installedChoices();
+                int choiceAt = -1;
+                for (int i = 0; i < (int) choices.size(); ++i)
+                    if (choices[(size_t) i].file == sampler->getSfzFile()) choiceAt = i;
+                const auto at = list.indexOf (sampler->getSfzFile());
+                if (choiceAt >= 0)  instrumentBox.setSelectedId (1200 + choiceAt, juce::dontSendNotification);
+                else if (at >= 0)   instrumentBox.setSelectedId (1000 + at, juce::dontSendNotification);
+                else                instrumentBox.setText (SfzFiles::displayName (sampler->getSfzFile()), juce::dontSendNotification);
+            }
 
             if (organ != nullptr)      buildOrgan();
             else if (rhodes != nullptr) buildRhodes();
@@ -365,19 +401,33 @@ namespace
                 {
                     case SamplerPlugin::Status::ready:
                         msg = juce::String::fromUTF8 ("Ready  ·  ") + SoundLibrary::formatSize (sampler->getMemoryBytes()) + " of samples in memory";
+                        if (sampler->isSfzFile())
+                        {
+                            const auto w = sampler->getWarnings();
+                            const auto n = sampler->getRegionCount();
+                            msg << juce::String::fromUTF8 ("  ·  ") << n << (n == 1 ? " recording" : " recordings");
+                            if (! w.isEmpty())
+                                msg << ". Note: " << w[0] << (w.size() > 1 ? " (and " + juce::String (w.size() - 1) + " more)" : juce::String());
+                        }
                         break;
                     case SamplerPlugin::Status::loading:
                         msg = "Loading samples...";
+                        if (const auto pr = sampler->getLoadProgress(); pr > 0.0f)
+                            msg << "  " << juce::roundToInt (pr * 100.0f) << " %";
                         break;
                     case SamplerPlugin::Status::notInstalled:
-                        msg = sampler->isGuitar()
+                        msg = sampler->isSfzFile()
+                                ? "The SFZ file is not where it was: " + sampler->sfzPath.get() + ". Was its folder moved or renamed? Choose it again: Instrument > \"Load an SFZ instrument...\". Until then it plays Studio Keys."
+                                : sampler->isGuitar()
                                 ? "Playing the built-in guitar. Download the guitar pack in the Sound Library for real recorded guitar."
                                 : sampler->isPercussion()
                                 ? "Playing the built-in percussion. Download African Percussion in the Sound Library for recorded congas, shakers and bells."
                                 : "This sound pack is not downloaded yet. Until it is, the track plays the simple Studio Keys sound.";
                         break;
                     case SamplerPlugin::Status::failed:
-                        msg = "The sound pack could not be loaded. Remove it and download it again in the Sound Library.";
+                        msg = sampler->isSfzFile()
+                                ? juce::String ("This SFZ file could not be played: no recording in it could be read. Unzip the whole download again and choose the .sfz inside it.")
+                                : juce::String ("The sound pack could not be loaded. Remove it and download it again in the Sound Library.");
                         break;
                 }
                 g.drawFittedText (msg, statusArea, juce::Justification::centredLeft, 2);
@@ -452,6 +502,37 @@ namespace
         }
 
     private:
+        void fillInstrumentBox()
+        {
+            instrumentBox.clear (juce::dontSendNotification);
+            int id = 1;
+            juce::String lastGroup;
+            for (const auto& c : Instruments::all())
+            {
+                if (lastGroup != c.group)
+                {
+                    instrumentBox.addSectionHeading (c.group);
+                    lastGroup = c.group;
+                }
+                instrumentBox.addItem (c.name, id++);
+            }
+            const auto choices = SfzFiles::installedChoices();
+            if (! choices.empty())
+            {
+                instrumentBox.addSectionHeading ("Free instruments (installed)");
+                for (int i = 0; i < (int) choices.size() && i < 100; ++i)
+                    instrumentBox.addItem (choices[(size_t) i].name, 1200 + i);
+            }
+            instrumentBox.addSectionHeading ("SFZ instruments (your downloads)");
+            const auto list = SfzFiles::recent();
+            const auto names = SfzFiles::namesFor (list);
+            for (int i = 0; i < list.size(); ++i)
+                if (std::none_of (choices.begin(), choices.end(), [&] (const auto& c) { return c.file == list[i]; }))
+                    instrumentBox.addItem (names[i], 1000 + i);
+            instrumentBox.addItem ("Load an SFZ instrument...", 900);
+            instrumentBox.addItem ("Free SFZ instruments to download...", 901);
+        }
+
         //---------------------------------------------------------------------
         void buildOrgan()
         {

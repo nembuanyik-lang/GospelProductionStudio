@@ -18,6 +18,10 @@
 #include "MySounds.h"
 #include "SamplerPlugin.h"
 #include "Timeline.h"
+#include "SfzFiles.h"
+#include "Arrange.h"
+#include "Breaths.h"
+#include "SamplerPlugin.h"
 #include "Dialogs.h"
 #include "KeyChanges.h"
 #include "Denoise.h"
@@ -369,6 +373,18 @@ void TimelineView::duplicateSelectedClip()
     if (selectedClip == nullptr || selectedClip->getClipTrack() == nullptr)
         return;
 
+    // A section: play it again after itself, with everything in it (not just its name on top of the next one)
+    if (getEdit() != nullptr && selectedClip->getTrack() == getEdit()->getArrangerTrack())
+    {
+        beginUndoStep();
+        if (auto* copy = Arrange::repeatSection (*getEdit(), *selectedClip))
+            selectClip (copy);
+        if (onChordsChanged) onChordsChanged();
+        if (onTracksChanged) onTracksChanged();
+        refreshAll();
+        return;
+    }
+
     beginUndoStep();
     if (auto copy = te::duplicateClip (*selectedClip))
     {
@@ -421,6 +437,7 @@ void TimelineView::addTrackMenu()
             plugins.addItem (1000 + i, pluginInstruments.getReference (i).name);
         menu.addSubMenu ("Plugin instrument (VST3)", plugins);
     }
+    menu.addItem (3, "SFZ instrument (your download)...");
     menu.addSeparator();
     menu.addItem (2, "Audio track (vocals, guitar)");
 
@@ -429,6 +446,29 @@ void TimelineView::addTrackMenu()
     {
         if (safe == nullptr || result == 0 || safe->getEdit() == nullptr)
             return;
+
+        if (result == 3)
+        {
+            SfzFiles::choose (safe.getComponent(), [safe] (const juce::File& f)
+            {
+                if (safe == nullptr || safe->getEdit() == nullptr)
+                    return;
+                const auto count = (int) Mixing::getSongTracks (*safe->getEdit()).size();
+                te::Track* after = safe->selectedTrack;
+                if (after == nullptr && count > 0)
+                    after = Mixing::getSongTracks (*safe->getEdit()).getLast();
+                safe->beginUndoStep();
+                if (auto* track = safe->engine.addTrack (true, "Instrument", palette[count % (int) std::size (palette)], after, "studioKeys"))
+                {
+                    safe->engine.setSfzInstrument (*track, f);
+                    safe->engine.setArmedTrack (track);
+                    safe->selectedTrack = track;
+                    InstrumentPanel::open (safe->engine, *track);
+                }
+                safe->rebuildHeaders();
+            });
+            return;
+        }
 
         if (result >= 1000 && result - 1000 < pluginInstruments.size())
         {
@@ -518,8 +558,14 @@ void TimelineView::addSectionAt (double beat)
 
     juce::PopupMenu menu;
     const juce::StringArray types { "Intro", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Vamp", "Tag", "Interlude", "Outro" };
+    const auto bpb0 = getBeatsPerBar();
+    menu.addSectionHeader ("New section at bar " + juce::String ((int) std::floor (beat / bpb0 + 1.0e-6) + 1) + " (what is there moves later)");
     for (int i = 0; i < types.size(); ++i)
         menu.addItem (i + 1, types[i]);
+    menu.addSeparator();
+    menu.addSectionHeader ("Intro before the song (the whole song moves 4 bars later)");
+    menu.addItem (101, "Intro with the chords of the end of the chorus");
+    menu.addItem (102, "Intro with no chords yet");
 
     juce::Component::SafePointer<TimelineView> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options(), [safe, beat, types] (int result)
@@ -527,17 +573,25 @@ void TimelineView::addSectionAt (double beat)
         if (safe == nullptr || result == 0 || safe->getEdit() == nullptr)
             return;
 
+        if (result == 101 || result == 102)
+        {
+            safe->beginUndoStep();
+            const auto report = Arrange::addIntroBeforeSong (*safe->getEdit(), 4, result == 101, palette[0]);
+            safe->getEngine().setPositionSeconds (safe->beatToTime (Arrange::songStart (*safe->getEdit())).inSeconds());
+            if (safe->onChordsChanged) safe->onChordsChanged();
+            if (safe->onTracksChanged) safe->onTracksChanged();
+            safe->refreshAll();
+            Dialogs::message (safe.getComponent(), "Intro added", report, juce::MessageBoxIconType::InfoIcon);
+            return;
+        }
+
         const auto type = types[result - 1];
-        const auto bpb = safe->getBeatsPerBar();
-        const auto start = std::floor (beat / bpb) * bpb;
         const auto bars = (type == "Verse" || type == "Chorus" || type == "Bridge" || type == "Vamp") ? 8 : 4;
 
         safe->beginUndoStep();
-        if (auto* clip = safe->getEdit()->getArrangerTrack()->insertNewClip (
-                             te::TrackItem::Type::arranger, type,
-                             te::TimeRange (safe->beatToTime (start), safe->beatToTime (start + bars * bpb)), nullptr))
-            clip->setColour (palette[(result - 1) % (int) std::size (palette)]);
-
+        Arrange::insertSection (*safe->getEdit(), beat, type, bars, palette[(result - 1) % (int) std::size (palette)]);
+        if (safe->onChordsChanged) safe->onChordsChanged();
+        if (safe->onTracksChanged) safe->onTracksChanged();
         safe->refreshAll();
     });
 }
@@ -1307,6 +1361,25 @@ void TrackHeader::showMenu()
             instruments.addItem (2999, "None yet: open Plugins and press Scan", false, false);
         instruments.addItem (9, "Plugins...");
 
+        // Your own SFZ instruments (1.14)
+        const auto* currentSampler = dynamic_cast<const SamplerPlugin*> (currentPlugin);
+        auto isCurrent = [currentSampler] (const juce::File& f) { return currentSampler != nullptr && currentSampler->isSfzFile() && currentSampler->getSfzFile() == f; };
+        const auto choices = SfzFiles::installedChoices();
+        if (! choices.empty())
+        {
+            instruments.addSectionHeader ("Free instruments (installed)");
+            for (int i = 0; i < (int) choices.size() && i < 100; ++i)
+                instruments.addItem (11300 + i, choices[(size_t) i].name, true, isCurrent (choices[(size_t) i].file));
+        }
+        instruments.addSectionHeader ("SFZ instruments (your downloads)");
+        const auto recentSfz = SfzFiles::recent();
+        const auto recentNames = SfzFiles::namesFor (recentSfz);
+        for (int i = 0; i < recentSfz.size(); ++i)
+            if (std::none_of (choices.begin(), choices.end(), [&] (const auto& c) { return c.file == recentSfz[i]; }))
+                instruments.addItem (11100 + i, recentNames[i], true, isCurrent (recentSfz[i]));
+        instruments.addItem (11000, "Load an SFZ instrument...");
+        instruments.addItem (11001, "Free SFZ instruments to download...");
+
         menu.addItem (5, PluginHost::isPlugin (currentPlugin) ? "Open the plugin's window..." : "Instrument settings...");
         menu.addSubMenu ("Change instrument", instruments);
         menu.addItem (6, "Sound Library...");
@@ -1474,6 +1547,46 @@ void TrackHeader::showMenu()
         else if (result == 9)
         {
             PluginHost::openManager (view.getEngine().getEngine());
+        }
+        else if (result == 11000 || (result >= 11100 && result < 11200) || (result >= 11300 && result < 11400))
+        {
+            juce::Component::SafePointer<TimelineView> safeView (&view);
+            te::Track::Ptr keep (t);
+            auto apply = [safeView, keep] (const juce::File& f)
+            {
+                auto* at = dynamic_cast<te::AudioTrack*> (keep.get());
+                if (safeView == nullptr || at == nullptr || safeView->getEdit() == nullptr)
+                    return;
+                safeView->beginUndoStep();
+                safeView->getEngine().setSfzInstrument (*at, f);
+                safeView->refreshAll();
+                InstrumentPanel::open (safeView->getEngine(), *at);
+            };
+            if (result == 11000)
+                SfzFiles::choose (&view, apply);
+            else if (result >= 11300)
+            {
+                const auto choices = SfzFiles::installedChoices();
+                if (result - 11300 < (int) choices.size())
+                    SfzFiles::check (&view, choices[(size_t) (result - 11300)].file, apply);
+            }
+            else if (result - 11100 < SfzFiles::recent().size())
+                SfzFiles::check (&view, SfzFiles::recent()[result - 11100], apply);
+        }
+        else if (result == 11001)
+        {
+            juce::Component::SafePointer<TimelineView> safeView (&view);
+            te::Track::Ptr keep (t);
+            SfzFiles::showFreeInstruments ([safeView, keep] (const juce::File& f)
+            {
+                auto* at = dynamic_cast<te::AudioTrack*> (keep.get());
+                if (safeView == nullptr || at == nullptr || safeView->getEdit() == nullptr)
+                    return;
+                safeView->beginUndoStep();
+                safeView->getEngine().setSfzInstrument (*at, f);
+                safeView->refreshAll();
+                InstrumentPanel::open (safeView->getEngine(), *at);
+            });
         }
         else if (result >= 3000 && result < 3999)
         {
@@ -2347,6 +2460,18 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
             // A loop that follows the tempo is remade from its own file: clean recordings, not loops
             menu.addSubMenu (juce::String ("Reduce background noise") + (Denoise::isCleaned (*wc) ? "   [on]" : ""), clean, ! Loops::isFollowing (*wc));
         }
+        {
+            juce::PopupMenu breaths;
+            breaths.addItem (996, "A little (6 dB softer)");
+            breaths.addItem (997, "Normal (10 dB softer)");
+            breaths.addItem (998, "Almost silent (20 dB softer)");
+            if (Breaths::isSoftened (*wc))
+            {
+                breaths.addSeparator();
+                breaths.addItem (999, "Back to the breaths as recorded");
+            }
+            menu.addSubMenu (juce::String ("Soften the breaths") + (Breaths::isSoftened (*wc) ? "   [on]" : ""), breaths, ! Loops::isFollowing (*wc));
+        }
         if (Leak::isRemoved (*wc))
             menu.addItem (995, "Back to the recording with the band in it");
         else
@@ -2382,6 +2507,12 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
     if (isArranger (clip.getTrack()))
     {
         addColourMenu (menu, 100);
+        juce::PopupMenu before;
+        const juce::StringArray types { "Intro", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Vamp", "Tag", "Interlude", "Outro" };
+        for (int i = 0; i < types.size(); ++i)
+            before.addItem (1100 + i, types[i]);
+        menu.addItem (1120, "Repeat this section after itself (chords, band and recordings too)   Ctrl+D");
+        menu.addSubMenu ("Insert a section before this one (the rest moves later)", before);
         menu.addSeparator();
         addKeyChangeMenu (menu, owner, clipBeat, 980);
     }
@@ -2397,6 +2528,27 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
             return;
         if (isArranger (clipPtr->getTrack()) && handleKeyChangeMenu (result, 980, *safe, clipBeat))
             return;
+        if (result == 1120 && safe->getEdit() != nullptr)
+        {
+            safe->beginUndoStep();
+            Arrange::repeatSection (*safe->getEdit(), *clipPtr);
+            if (safe->onChordsChanged) safe->onChordsChanged();
+            if (safe->onTracksChanged) safe->onTracksChanged();
+            safe->refreshAll();
+            return;
+        }
+        if (result >= 1100 && result < 1109 && safe->getEdit() != nullptr)
+        {
+            const juce::StringArray types { "Intro", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Vamp", "Tag", "Interlude", "Outro" };
+            const auto type = types[result - 1100];
+            const auto bars = (type == "Verse" || type == "Chorus" || type == "Bridge" || type == "Vamp") ? 8 : 4;
+            safe->beginUndoStep();
+            Arrange::insertSection (*safe->getEdit(), clipBeat, type, bars, palette[(result - 1100) % (int) std::size (palette)]);
+            if (safe->onChordsChanged) safe->onChordsChanged();
+            if (safe->onTracksChanged) safe->onTracksChanged();
+            safe->refreshAll();
+            return;
+        }
 
         safe->selectClip (clipPtr.get());
 
@@ -2484,6 +2636,27 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
                         text << "\n\nThis recording has harmonies: make them again so they are made from the clean voice.";
                 Dialogs::message (safe.getComponent(), "Remove the band that leaked in", text, juce::MessageBoxIconType::NoIcon);
             });
+        }
+        else if (result >= 996 && result <= 999)
+        {
+            auto* wc = dynamic_cast<te::WaveAudioClip*> (clipPtr.get());
+            if (wc == nullptr) return;
+            safe->beginUndoStep();
+            juce::String report;
+            if (result == 999)
+            {
+                Breaths::restore (*wc);
+                report = "The clip plays the breaths as recorded again.";
+            }
+            else
+            {
+                const float amounts[] = { 6.0f, 10.0f, 20.0f };
+                juce::MouseCursor::showWaitCursor();
+                Breaths::apply (*wc, amounts[result - 996], report);
+                juce::MouseCursor::hideWaitCursor();
+            }
+            safe->refreshAll();
+            Dialogs::message (safe.getComponent(), "Soften the breaths", report, juce::MessageBoxIconType::NoIcon);
         }
         else if (result >= 990 && result <= 993)
         {

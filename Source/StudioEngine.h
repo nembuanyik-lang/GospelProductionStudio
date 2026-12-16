@@ -111,6 +111,7 @@ public:
 
     // Built-in instruments (Step 8)
     void setInstrument (te::AudioTrack&, const juce::String& instrumentId);
+    static void setSfzInstrument (te::AudioTrack&, const juce::File& sfzFile);     // your own SFZ instrument (1.14)
 
     // Track names follow the instrument (Step 26): "Piano", "Organ 2"... A name you typed is never changed.
     static int upgradeBuiltInInstruments (te::Edit&);                       // Steps 30-31: built-in guitar/percussion -> sampler

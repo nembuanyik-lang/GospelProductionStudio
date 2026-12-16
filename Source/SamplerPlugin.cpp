@@ -1,6 +1,7 @@
 #include "SamplerPlugin.h"
 #include <limits>
 #include "MySounds.h"
+#include "SfzFiles.h"
 
 const char* SamplerPlugin::xmlTypeName = "GospelSampler";
 
@@ -20,6 +21,7 @@ SamplerPlugin::SamplerPlugin (te::PluginCreationInfo info)
     tone.referTo (state, "tone", um, 1.0f);
     releaseScale.referTo (state, "releaseScale", um, 1.0f);
     touch.referTo (state, "touch", um, 1);
+    sfzPath.referTo (state, "sfzFile", um, {});
 
     voices.resize ((size_t) maxVoices);
     for (int i = 0; i < 24; ++i)
@@ -40,6 +42,8 @@ SamplerPlugin::~SamplerPlugin()
 
 juce::String SamplerPlugin::getName() const
 {
+    if (isSfzFile())
+        return SfzFiles::displayName (getSfzFile());
     if (auto* c = Instruments::find (instrumentId.get()))
         return c->name;
     return getPluginName();
@@ -50,7 +54,7 @@ juce::String SamplerPlugin::getStatusText() const
     switch (status)
     {
         case Status::loading:      return "loading";
-        case Status::notInstalled: return hasBuiltInSound() ? "built-in sound" : "not downloaded";
+        case Status::notInstalled: return isSfzFile() ? "file not found" : hasBuiltInSound() ? "built-in sound" : "not downloaded";
         case Status::failed:       return "could not load";
         case Status::ready:        break;
     }
@@ -62,6 +66,30 @@ juce::int64 SamplerPlugin::getMemoryBytes() const
     return instrument != nullptr ? instrument->memoryBytes : 0;
 }
 
+juce::File SamplerPlugin::getSfzFile() const
+{
+    return juce::File::isAbsolutePath (sfzPath.get()) ? SfzFiles::resolve (juce::File (sfzPath.get())) : juce::File();
+}
+
+float SamplerPlugin::getLoadProgress() const
+{
+    if (isSfzFile())
+        return juce::jmax (0.0f, Sfz::Library::getInstance().getProgress (getSfzFile()));
+    if (auto* c = getChoice())
+        return juce::jmax (0.0f, Sfz::Library::getInstance().getProgress (SoundPacks::findInstrument (c->pack, c->patch)));
+    return 0.0f;
+}
+
+juce::StringArray SamplerPlugin::getWarnings() const
+{
+    return instrument != nullptr ? instrument->warnings : juce::StringArray();
+}
+
+int SamplerPlugin::getRegionCount() const
+{
+    return instrument != nullptr ? (int) instrument->regions.size() : 0;
+}
+
 void SamplerPlugin::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     reloadInstrument();     // a pack was installed or removed
@@ -71,7 +99,7 @@ void SamplerPlugin::valueTreePropertyChanged (juce::ValueTree& v, const juce::Id
 {
     if (v == state)
     {
-        if (id == juce::Identifier ("instrument"))
+        if (id == juce::Identifier ("instrument") || (id == juce::Identifier ("sfzFile") && isSfzFile()))
             reloadInstrument();
         refreshSettings();
     }
@@ -160,6 +188,31 @@ void SamplerPlugin::reloadInstrument()
         auto flag = alive;
         auto* self = this;
         Sfz::Library::getInstance().request (sfz, [flag, self, generation, setInstrument] (Sfz::InstrumentPtr inst)
+        {
+            if (! flag->load() || generation != self->loadGeneration)
+                return;
+            setInstrument (inst);
+            self->status = inst != nullptr ? Status::ready : Status::failed;
+            self->changed();
+        });
+        return;
+    }
+
+    if (isSfzFile())
+    {
+        const auto file = getSfzFile();
+        if (! file.existsAsFile())
+        {
+            status = Status::notInstalled;
+            setInstrument (nullptr);
+            changed();
+            return;
+        }
+        status = Status::loading;
+        changed();
+        auto flag = alive;
+        auto* self = this;
+        Sfz::Library::getInstance().request (file, [flag, self, generation, setInstrument] (Sfz::InstrumentPtr inst)
         {
             if (! flag->load() || generation != self->loadGeneration)
                 return;
@@ -268,7 +321,8 @@ bool SamplerPlugin::startRegion (const Sfz::Region& r, int note, int velocity, f
                 else                   releaseVoice (v);
             }
 
-    auto* v = findFreeVoice();
+    Voice prepared;             // filled here, given a voice only if it will be heard (a crossfade can make it silent)
+    auto* v = &prepared;
     const auto& s = inst->samples[(size_t) r.sampleIndex];
 
     v->active = true;
@@ -281,31 +335,101 @@ bool SamplerPlugin::startRegion (const Sfz::Region& r, int note, int velocity, f
     const auto semis = (note - r.keycenter) * r.keytrack / 100.0f + r.transpose + r.tune / 100.0f + pitchBend;
     v->inc = std::pow (2.0, semis / 12.0) * s.sampleRate / sampleRate;
 
-    // Velocity: amp_veltrack with the chosen touch
+    // Velocity: amp_veltrack (or the file's own curve) with the chosen touch
     const auto exponent = touchMode.load() == 0 ? 0.6f : touchMode.load() == 2 ? 1.4f : 1.0f;
     const auto vel = std::pow (velocity / 127.0f, exponent);
-    const auto vt = r.ampVeltrack / 100.0f;
-    const auto velGain = (1.0f - vt) + vt * vel * vel;
-    const auto g = velGain * juce::Decibels::decibelsToGain (r.volume + extraGainDb);
+    float velGain;
+    if (! r.velCurve.empty())
+    {
+        const auto x = vel * 127.0f;
+        velGain = r.velCurve.back().second;
+        for (size_t i = 1; i < r.velCurve.size(); ++i)
+            if (x <= (float) r.velCurve[i].first)
+            {
+                const auto& a = r.velCurve[i - 1];
+                const auto& b = r.velCurve[i];
+                const auto t = b.first > a.first ? (x - (float) a.first) / (float) (b.first - a.first) : 1.0f;
+                velGain = a.second + (b.second - a.second) * juce::jlimit (0.0f, 1.0f, t);
+                break;
+            }
+    }
+    else
+    {
+        const auto vt = r.ampVeltrack / 100.0f;
+        velGain = vt >= 0.0f ? (1.0f - vt) + vt * vel * vel : 1.0f + vt * vel * vel;
+    }
+
+    // Crossfades between layers and zones: each layer fades in and out over its range
+    auto fadeIn = [&r] (int x, int lo, int hi)
+    {
+        if (x >= hi) return 1.0f;
+        if (x <= lo) return 0.0f;
+        const auto t = (float) (x - lo) / (float) (hi - lo);
+        return r.xfPower ? std::sqrt (t) : t;
+    };
+    auto fadeOut = [&r] (int x, int lo, int hi)
+    {
+        if (x <= lo) return 1.0f;
+        if (x >= hi) return 0.0f;
+        const auto t = (float) (hi - x) / (float) (hi - lo);
+        return r.xfPower ? std::sqrt (t) : t;
+    };
+    float xf = fadeIn (velocity, r.xfinLoVel, r.xfinHiVel) * fadeOut (velocity, r.xfoutLoVel, r.xfoutHiVel)
+             * fadeIn (note, r.xfinLoKey, r.xfinHiKey) * fadeOut (note, r.xfoutLoKey, r.xfoutHiKey);
+    for (const auto& fd : r.ccFades)
+    {
+        const auto c = ccValues[(size_t) fd.cc];
+        xf *= fd.fadeIn ? fadeIn (c, fd.lo, fd.hi) : fadeOut (c, fd.lo, fd.hi);
+    }
+    if (xf <= 0.0001f)
+    {
+        v->active = false;
+        return false;
+    }
+
+    const auto g = velGain * xf * juce::Decibels::decibelsToGain (r.volume + r.ampKeytrack * (float) (note - r.ampKeycenter) + extraGainDb);
+
+    // Filter
+    v->filterMode = 0;
+    if (r.filter != Sfz::Region::Filter::none)
+    {
+        const auto cents = r.filKeytrack * (float) (note - r.filKeycenter) + r.filVeltrack * velocity / 127.0f;
+        const auto fc = juce::jlimit (20.0f, (float) sampleRate * 0.45f, r.cutoff * std::pow (2.0f, cents / 1200.0f));
+        using F = Sfz::Region::Filter;
+        v->filterMode = r.filter == F::lowpass1 ? 1 : r.filter == F::lowpass2 ? 2 : r.filter == F::highpass1 ? 3 : r.filter == F::highpass2 ? 4 : 5;
+        const auto gg = std::tan (juce::MathConstants<float>::pi * fc / (float) sampleRate);
+        const auto q = 0.7071f * juce::Decibels::decibelsToGain (r.resonance);
+        v->fk = 1.0f / q;
+        v->fa1 = 1.0f / (1.0f + gg * (gg + v->fk));
+        v->fa2 = gg * v->fa1;
+        v->fa3 = gg * v->fa2;
+        v->fOnePole = 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * fc / (float) sampleRate);
+        for (int c = 0; c < 2; ++c) v->ic1[c] = v->ic2[c] = v->op[c] = 0.0f;
+    }
 
     const auto pan = juce::jlimit (-1.0f, 1.0f, r.pan / 100.0f);
     v->gainL = g * juce::jmin (1.0f, 1.0f - pan);
     v->gainR = g * juce::jmin (1.0f, 1.0f + pan);
 
-    // Envelope
-    v->sustainLevel = juce::jlimit (0.0f, 1.0f, r.sustain / 100.0f);
+    // Envelope (velocity can make it faster or slower: ampeg_vel2...)
+    const auto v01 = (float) velocity / 127.0f;
+    const auto attack = juce::jmax (0.0f, r.attack + r.vel2attack * v01);
+    v->holdSeconds  = juce::jmax (0.0f, r.hold + r.vel2hold * v01);
+    v->decaySeconds = juce::jmax (0.0f, r.decay + r.vel2decay * v01);
+    v->sustainLevel = juce::jlimit (0.0f, 1.0f, (r.sustain + r.vel2sustain * v01) / 100.0f);
     v->env = 0.0f;
-    const auto attackSamples = juce::jmax (1, (int) (r.attack * sampleRate));
+    const auto attackSamples = juce::jmax (1, (int) (attack * sampleRate));
     v->stage = Voice::Stage::attack;
     v->stageSamples = attackSamples;
     v->envStep = 1.0f / (float) attackSamples;
-    if (r.attack <= 0.0f) { v->env = 1.0f; v->stage = Voice::Stage::hold; v->stageSamples = (int) (r.hold * sampleRate); }
+    if (attack <= 0.0f) { v->env = 1.0f; v->stage = Voice::Stage::hold; v->stageSamples = (int) (v->holdSeconds * sampleRate); }
 
-    const auto rel = juce::jmax (0.005f, r.release * releaseMul.load());
+    const auto rel = juce::jmax (0.005f, (r.release + r.vel2release * v01) * releaseMul.load());
     v->releaseCoef = (float) std::exp (std::log (0.001) / (rel * sampleRate));
     v->keyDown = true;
     v->sustained = false;
     v->startTime = sampleClock;
+    *findFreeVoice() = prepared;
     return true;
 }
 
@@ -334,6 +458,10 @@ void SamplerPlugin::noteOn (int note, int velocity)
         if (note < r.lokey || note > r.hikey || velocity < r.lovel || velocity > r.hivel) continue;
         if (rnd < r.lorand || rnd >= r.hirand) continue;
         if (r.seqLength > 1 && (rr % r.seqLength) + 1 != r.seqPosition) continue;
+        bool ccOk = true;
+        for (const auto& c : r.ccRanges)
+            ccOk = ccOk && ccValues[(size_t) c.cc] >= c.lo && ccValues[(size_t) c.cc] <= c.hi;
+        if (! ccOk) continue;
         started = startRegion (r, note, velocity, 0.0f) || started;
     }
     roundRobin[(size_t) note] = rr + 1;
@@ -349,6 +477,10 @@ void SamplerPlugin::noteOn (int note, int velocity)
         for (const auto& r : inst->regions)
         {
             if (r.trigger != Sfz::Trigger::attack || ! playable (r)) continue;
+            bool ccOk = true;
+            for (const auto& c : r.ccRanges)
+                ccOk = ccOk && ccValues[(size_t) c.cc] >= c.lo && ccValues[(size_t) c.cc] <= c.hi;
+            if (! ccOk) continue;
             const int keyGap = note < r.lokey ? r.lokey - note : (note > r.hikey ? note - r.hikey : 0);
             if (keyGap > (drumKit.load() ? 0 : 24)) continue;
             const int velGap = velocity < r.lovel ? r.lovel - velocity : (velocity > r.hivel ? velocity - r.hivel : 0);
@@ -392,7 +524,8 @@ void SamplerPlugin::noteOff (int note)
         const auto velocity = juce::jmax (1, noteVelocity[(size_t) note]);
         for (const auto& r : inst->regions)
             if (r.trigger == Sfz::Trigger::release && note >= r.lokey && note <= r.hikey
-                 && velocity >= r.lovel && velocity <= r.hivel)
+                 && velocity >= r.lovel && velocity <= r.hivel
+                 && std::all_of (r.ccRanges.begin(), r.ccRanges.end(), [this] (const auto& c) { return ccValues[(size_t) c.cc] >= c.lo && ccValues[(size_t) c.cc] <= c.hi; }))
                 startRegion (r, note, velocity, -r.rtDecay * heldSeconds);
     }
     juce::ignoreUnused (released);
@@ -426,13 +559,13 @@ void SamplerPlugin::renderVoices (juce::AudioBuffer<float>& buffer, int start, i
             {
                 case Voice::Stage::attack:
                     v.env += v.envStep;
-                    if (--v.stageSamples <= 0) { v.env = 1.0f; v.stage = Voice::Stage::hold; v.stageSamples = (int) (r.hold * sampleRate); }
+                    if (--v.stageSamples <= 0) { v.env = 1.0f; v.stage = Voice::Stage::hold; v.stageSamples = (int) (v.holdSeconds * sampleRate); }
                     break;
                 case Voice::Stage::hold:
                     if (--v.stageSamples <= 0)
                     {
                         v.stage = Voice::Stage::decay;
-                        v.stageSamples = juce::jmax (1, (int) (r.decay * sampleRate));
+                        v.stageSamples = juce::jmax (1, (int) (v.decaySeconds * sampleRate));
                         v.envStep = (1.0f - v.sustainLevel) / (float) v.stageSamples;
                     }
                     break;
@@ -459,8 +592,29 @@ void SamplerPlugin::renderVoices (juce::AudioBuffer<float>& buffer, int start, i
             const auto frac = (float) (v.pos - (double) ip);
             const auto a0 = d0[ip] * scale, b0 = d0[ip + 1] * scale;
             const auto a1 = d1[ip] * scale, b1 = d1[ip + 1] * scale;
-            const auto l = a0 + (b0 - a0) * frac;
-            const auto rr = a1 + (b1 - a1) * frac;
+            auto l = a0 + (b0 - a0) * frac;
+            auto rr = a1 + (b1 - a1) * frac;
+
+            if (v.filterMode != 0)
+            {
+                float* io[2] = { &l, &rr };
+                for (int c = 0; c < 2; ++c)
+                {
+                    auto& x = *io[c];
+                    if (v.filterMode == 1 || v.filterMode == 3)
+                    {
+                        v.op[c] += v.fOnePole * (x - v.op[c]);
+                        x = v.filterMode == 1 ? v.op[c] : x - v.op[c];
+                        continue;
+                    }
+                    const auto v3 = x - v.ic2[c];
+                    const auto v1 = v.fa1 * v.ic1[c] + v.fa2 * v3;
+                    const auto v2 = v.ic2[c] + v.fa2 * v.ic1[c] + v.fa3 * v3;
+                    v.ic1[c] = 2.0f * v1 - v.ic1[c];
+                    v.ic2[c] = 2.0f * v2 - v.ic2[c];
+                    x = v.filterMode == 2 ? v2 : v.filterMode == 4 ? x - v.fk * v1 - v2 : v1;
+                }
+            }
 
             outL[i] += l * v.gainL * v.env;
             outR[i] += rr * v.gainR * v.env;
@@ -490,8 +644,12 @@ void SamplerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
         return;
 
     if (instrumentChanged.exchange (false))
+    {
         for (auto& v : voices)
             v.active = false;
+        if (instrument != nullptr) ccValues = instrument->ccDefaults;
+        else                       ccValues.fill (0);
+    }
 
     const bool useFallback = instrument == nullptr && ! userKit.load();
     const bool kit = drumKit.load();
@@ -549,10 +707,14 @@ void SamplerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
             else if (m.isNoteOff())
                 noteOff (m.getNoteNumber());
             else if (m.isSustainPedalOn())
+            {
                 pedalDown = true;
+                ccValues[64] = m.getControllerValue();
+            }
             else if (m.isSustainPedalOff())
             {
                 pedalDown = false;
+                ccValues[64] = m.getControllerValue();
                 for (auto& v : voices)
                     if (v.active && v.sustained && ! v.keyDown)
                     {
@@ -560,6 +722,8 @@ void SamplerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
                         releaseVoice (v);
                     }
             }
+            else if (m.isController())
+                ccValues[(size_t) juce::jlimit (0, 127, m.getControllerNumber())] = m.getControllerValue();
             else if (m.isPitchWheel())
                 pitchBend = (m.getPitchWheelValue() - 8192) / 8192.0f * 2.0f;
             else if (m.isAllNotesOff() || m.isAllSoundOff())

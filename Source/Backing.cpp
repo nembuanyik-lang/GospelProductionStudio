@@ -339,6 +339,18 @@ namespace Backing
                             if (n.pitch == crash || n.pitch == 46 || (n.pitch >= 41 && n.pitch <= 50 && n.pitch != 42 && n.pitch != 44)) continue;
                             n.velocity = juce::roundToInt (n.velocity * 0.78f);
                         }
+                        // A human drummer: hi-hats push and pull a little, the kick stays tight, the snare
+                        // sits a touch behind the beat (more in slow styles)
+                        {
+                            const auto h = juce::jlimit (0.0f, 1.0f, settings.humanise);
+                            const bool slow = juce::String (style.name).containsIgnoreCase ("ballad");
+                            double shift = 0.0;
+                            if (n.pitch == 42 || n.pitch == 44 || n.pitch == 46)       shift = (rng.nextFloat() * 2.0f - 1.0f) * 0.014;
+                            else if (n.pitch == kick)                                    shift = (rng.nextFloat() * 2.0f - 1.0f) * 0.005;
+                            else if (n.pitch == snare || n.pitch == 40 || n.pitch == 37) shift = (slow ? 0.028 : 0.014) + (rng.nextFloat() * 2.0f - 1.0f) * 0.006;
+                            else                                                         shift = (rng.nextFloat() * 2.0f - 1.0f) * 0.010;
+                            n.start = juce::jmax (first, n.start + shift * h);
+                        }
                         part.notes.push_back (human (n, false));
                     }
                     // Fills: a run down the toms (African grooves: djembe slaps and a talking drum call),
@@ -394,7 +406,42 @@ namespace Backing
             }
 
             // ---- Pitched players --------------------------------------------
-            int prevBass = 0, keysCentre = 0, organCentre = 64, arpIndex = 0, lastChord = -1;
+            int prevBass = 0, keysCentre = 0, organCentre = 60, arpIndex = 0, lastChord = -1;
+
+            // Voice leading (1.18): each new chord takes the shape nearest the last one, so the hands move
+            // by small steps; each player keeps to its own space (piano above, organ below it, guitar on top)
+            std::vector<int> keysShape, organShape;
+            int keysShapeFor = -1, organShapeFor = -1, guitarMean = 0, guitarShapeFor = -1;
+            std::vector<int> guitarCurrent;
+            bool arpLifted = true;
+            auto lead = [&] (const Theory::Chord& c, Theory::Voicing vt, const std::vector<int>& prev, int lo, int hi)
+            {
+                std::vector<int> best;
+                double bestCost = 1.0e9;
+                auto rhOf = [] (const std::vector<int>& v) { return std::vector<int> (v.begin() + 1, v.end()); };
+                const int prevCentre = prev.size() > 1 ? Theory::rightHandCentre (prev) : (lo + hi) / 2;
+                const auto prevRh = prev.size() > 1 ? rhOf (prev) : std::vector<int>();
+                for (int t = prevCentre - 8; t <= prevCentre + 8; ++t)
+                {
+                    auto v = Theory::voice (c, key, vt, Theory::LeftHand::root, t);
+                    const auto rh = rhOf (v);
+                    if (rh.empty()) continue;
+                    double centre = 0.0;
+                    for (auto n : rh) centre += n;
+                    centre /= (double) rh.size();
+                    double cost = 0.0;
+                    if (! prevRh.empty())
+                    {
+                        cost += 2.0 * std::abs (rh.back() - prevRh.back());          // the top voice is the melody of the chords
+                        cost += std::abs (rh.front() - prevRh.front());
+                        cost += std::abs (centre - (double) prevCentre);
+                    }
+                    if (centre < lo) cost += 3.0 * (lo - centre);
+                    if (centre > hi) cost += 3.0 * (centre - hi);
+                    if (cost < bestCost) { bestCost = cost; best = v; }
+                }
+                return best;
+            };
 
             auto bassRoot = [&] (const Theory::Chord& c)
             {
@@ -440,14 +487,13 @@ namespace Backing
                     }
                     case keys:
                     {
-                        auto v = Theory::voice (c, key, Theory::Voicing::gospel, Theory::LeftHand::root, keysCentre);
-                        if (chordIdx != lastChord)
+                        if (chordIdx != keysShapeFor)
                         {
-                            // Follow the voice leading, but never let the hands drift out of the piano's middle
-                            keysCentre = Theory::rightHandCentre (std::vector<int> (v.begin() + 1, v.end()));
-                            while (keysCentre > 74) keysCentre -= 12;
-                            while (keysCentre > 0 && keysCentre < 58) keysCentre += 12;
+                            keysShape = lead (c, Theory::Voicing::gospel, keysShape, 63, 74);
+                            keysShapeFor = chordIdx;
+                            keysCentre = Theory::rightHandCentre (keysShape);
                         }
+                        auto v = keysShape;
                         if (sym == 'c') velocity = 70;
                         if (sym == 'T') return std::vector<int> (v.begin() + 1, v.end());
                         if (sym == 'B') return { v.front() };
@@ -455,21 +501,42 @@ namespace Backing
                     }
                     case organ:
                     {
-                        auto v = Theory::voice (c, key, Theory::Voicing::close, Theory::LeftHand::root, organCentre);
-                        std::vector<int> rh (v.begin() + 1, v.end());
-                        if (chordIdx != lastChord)
+                        // A pad just under the piano's right hand: warm, out of its way
+                        if (chordIdx != organShapeFor)
                         {
-                            organCentre = Theory::rightHandCentre (rh);
-                            while (organCentre > 74) organCentre -= 12;
-                            while (organCentre < 56) organCentre += 12;
+                            organShape = lead (c, Theory::Voicing::close, organShape, 55, 62);
+                            organShapeFor = chordIdx;
+                            organCentre = Theory::rightHandCentre (organShape);
                         }
+                        std::vector<int> rh (organShape.begin() + 1, organShape.end());
                         velocity = 90;
                         if (sym == 's') length = juce::jmin (length, stepLen);
                         return rh;
                     }
                     default:      // guitar
                     {
-                        auto shape = guitarShape (c, key);
+                        // The same chord shape in the octave nearest the last one (no jumping around the neck)
+                        if (chordIdx != guitarShapeFor)
+                        {
+                            auto sh = guitarShape (c, key);
+                            auto meanOf = [] (const std::vector<int>& v) { int t = 0; for (auto x : v) t += x; return v.empty() ? 0 : t / (int) v.size(); };
+                            if (guitarMean > 0)
+                            {
+                                int bestShift = 0, bestD = 1 << 20;
+                                for (int shift : { -12, 0, 12 })
+                                {
+                                    const int lowN = sh.front() + shift, highN = sh.back() + shift;
+                                    if (lowN < 52 || highN > 88) continue;
+                                    const int d = std::abs (meanOf (sh) + shift - guitarMean);
+                                    if (d < bestD) { bestD = d; bestShift = shift; }
+                                }
+                                for (auto& x : sh) x += bestShift;
+                            }
+                            guitarCurrent = sh;
+                            guitarMean = meanOf (sh);
+                            guitarShapeFor = chordIdx;
+                        }
+                        auto shape = guitarCurrent;
                         if (sym == 'U') { velocity = 74; return std::vector<int> (shape.end() - std::min<long> (3, (long) shape.size()), shape.end()); }
                         if (sym == 'm')
                         {
@@ -482,7 +549,12 @@ namespace Backing
                             std::vector<int> top (shape.end() - std::min<long> (4, (long) shape.size()), shape.end());
                             int sum = 0;
                             for (auto t : top) sum += t;
-                            if (! top.empty() && sum / (int) top.size() < 66) for (auto& t : top) t += 12;
+                            // Picked notes sit above the piano (around the top of the treble staff); the octave is only
+                            // changed when it must, so the line does not hop up and down between chords
+                            const int meanTop = top.empty() ? 72 : sum / (int) top.size();
+                            if (meanTop + (arpLifted ? 12 : 0) < 66) arpLifted = true;
+                            else if (meanTop + (arpLifted ? 12 : 0) > 82) arpLifted = false;
+                            if (arpLifted) for (auto& t : top) t += 12;
                             static const int order[] = { 0, 2, 1, 3, 2, 1 };
                             const int pick = order[arpIndex++ % 6] % (int) std::max<size_t> (1, top.size());
                             velocity = accent ? 88 : 76;
@@ -799,9 +871,16 @@ namespace Backing
 
                 if (who == keys || who == guitar)
                 {
-                    const double step = who == keys ? (style.denominator == 8 ? eighth / 2.0 : 0.25) : eighth;
-                    const int count = juce::jlimit (2, who == keys ? 7 : 4, (int) std::floor (len / step + eps));
-                    auto scale = who == keys ? pentaNotes (70, 89) : pentaNotes (62, 79);
+                    // The answer stays near where the player's hands already are (no sudden leap to the top
+                    // of the keyboard); in a ballad it is short and unhurried
+                    const bool slowStyle = juce::String (style.name).containsIgnoreCase ("ballad");
+                    int handTop = 0;
+                    for (auto& n : pt->notes)
+                        if (n.start < ws && n.start > ws - 4.0 * bpb) handTop = juce::jmax (handTop, n.pitch);
+                    if (handTop == 0) handTop = who == keys ? 72 : 76;
+                    const double step = who == keys ? (style.denominator == 8 ? eighth / 2.0 : (slowStyle ? 0.5 : 0.25)) : eighth;
+                    const int count = juce::jlimit (2, who == keys ? (slowStyle ? 4 : 7) : 4, (int) std::floor (len / step + eps));
+                    auto scale = pentaNotes (handTop - 7, handTop + 7);
                     if (scale.size() < 3) continue;
                     // End on a note of the chord, near the middle of the range
                     int endIdx = (int) scale.size() / 2;
