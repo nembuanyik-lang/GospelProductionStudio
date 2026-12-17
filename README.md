@@ -70,6 +70,34 @@ Built along the way, outside the plan: the drum grid, My Sounds and loops that f
 
 ---
 
+## Organ and band window test (1.23.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | A song with an organ the band made (still on "Gospel Full"): Band... > Worship ballad > Make the band | The organ becomes "Soft Worship Pad": soft and warm under the piano |
+| 2 | Hold a chord on the organ (any setting) | A living, slightly shimmering tone, with a sense of room around it |
+| 3 | Choose your own organ setting, then Make the band again | Your setting stays |
+| 4 | Band... > Organ row's sound box (orchestra installed) | String Section, Choir (aahs), Violins, Cellos, Horns are listed; choosing one and Make the band plays the organ part on it |
+| 5 | Band... > "Just my chords", then "Full band" | The boxes tick again and Simple levels go back to Normal |
+
+---
+
+## Professional phone remote test (1.22.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Play the song with the phone on the Play screen | Bar.beat, the beat lights and the gold NOW chord change exactly with what you hear |
+| 2 | Watch the gold NOW card | A dark bar along its bottom fills up until the next chord |
+| 3 | Tap a section in the coloured strip or in Jump to | The laptop jumps there at once; the white line moves to it |
+| 4 | Record screen: sing into the microphone | The meter moves and says Too quiet, Good level or Too loud |
+| 5 | Drop a marker, then "Record from here" | The laptop goes back to the marker and records |
+| 6 | Mixer: drag a fader, turn a knob, double-tap a fader | Volume and pan change on the laptop; double-tap returns to 0 dB / centre; the meters move while playing |
+| 7 | Turn the phone sideways on the Mixer | All tracks and the Master fit across the screen |
+| 8 | Songs screen | Shows "Connected to" your laptop and the Wi-Fi delay |
+| 9 | Record with a 1-bar count-in | The phone shows a big 4-3-2-1 countdown |
+
+---
+
 ## Phone remote test (1.21.0)
 
 | # | Test | Pass when |
