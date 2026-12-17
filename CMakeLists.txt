@@ -4,7 +4,7 @@
 # =============================================================================
 cmake_minimum_required(VERSION 3.22)
 
-project(GospelProductionStudio VERSION 1.23.0 LANGUAGES C CXX)
+project(GospelProductionStudio VERSION 1.27.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -91,6 +91,12 @@ target_sources(GospelProductionStudio PRIVATE
     Source/Markers.cpp
     Source/QrCode.cpp
     Source/Remote.cpp
+    Source/PadPlugin.cpp
+    Source/MelodyTools.cpp
+    Source/TempoMap.cpp
+    Source/MidiFiles.cpp
+    Source/Folders.cpp
+    Source/CrashReport.cpp
     Source/RoomReverbPlugin.cpp
     Source/SfzFiles.cpp
     Source/Arrange.cpp

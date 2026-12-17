@@ -70,6 +70,65 @@ Built along the way, outside the plan: the drum grid, My Sounds and loops that f
 
 ---
 
+## Professional tools test (1.27.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Right-click the bar numbers at bar 9 > "Change the tempo from bar 9..." > 90 > All at once | A blue "90 BPM" tag at bar 9; from there the click and the band play faster; chords and sections keep their bars |
+| 2 | Same at the last bar > 50 > "Gradually over 4 bars before" | A slope on the ruler; the song slows down smoothly over those bars |
+| 3 | Right-click the bar numbers at bar 5 > "Change the time signature from bar 5..." > 2/4 > "For 1 bar, then back" | Bar 5 is half as long, bar 6 is 4/4 again; Make the band plays 2 beats in bar 5 |
+| 4 | Click a blue or violet tag > "Remove this change" | The change is gone; Undo brings it back |
+| 5 | A song with a recorded voice: add a tempo change before it, with "Stretch" chosen for the song | The voice is stretched to the new tempo and stays with the beat |
+| 6 | "+ Track" > "Import a MIDI file (.mid)..." (or drag a .mid onto the tracks) | A window lists each part with a sound; Import makes the tracks; the file's tempo, time signature, key and markers come if ticked |
+| 7 | Export page > "MIDI file..." | A .mid in the export folder with every instrument track, the band and (if chosen) the chords; it opens in another program with the same tempo and bars |
+| 8 | Right-click a MIDI clip > "Save this clip as a MIDI file..." | The clip alone as a .mid |
+| 9 | "+ Track" > "Folder (group tracks)..." > tick 3 tracks > name Choir | A Choir folder line with the 3 tracks under it |
+| 10 | Click the folder line; press its M; right-click > Send its tracks to a new bus | It shuts (a thin line shows where they play) and opens; M mutes all 3; a bus with one fader for them |
+| 11 | Right-click a track > Move up / Move down at the edge of a folder | It leaves the folder; a track outside steps over a whole folder |
+| 12 | Help > "Report a problem..." | A window with a report (version, computer, song, last clicks) and "Copy the report" |
+| 13 | After the app has closed by itself, open it again | "Welcome back" says it closed because of an error and offers "Show the problem report" |
+
+---
+
+## Smooth navigation test (1.26.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Studio, a song with many tracks: a light two-finger movement on the touchpad over the tracks | The tracks move a short way and glide; they never jump to the top, bottom or middle |
+| 2 | Same movement over the bar numbers at the top (or with Shift held) | The song moves left or right a little at a time |
+| 3 | Two fingers over the track names | The tracks scroll; the track volume does not change |
+| 4 | Tap beside the thumb of the scroll bar (right or bottom), and hold the tap | It moves half a screen once and stops, even while you hold |
+| 5 | Ctrl + a small touchpad movement | A small zoom, not a big jump |
+| 6 | Touch a section or clip lightly without moving | It is selected but does not move; a real drag still moves it |
+| 7 | Play the song and scroll away from the playhead | The view stays where you put it for 3 seconds before following again |
+| 8 | Piano roll and drum grid: the same light touchpad movements | Small, steady steps; no flying to the end |
+
+---
+
+## Melody tools test (1.25.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Record yourself singing or humming a tune; right-click the recording > "Turn my singing into notes..." > Tenor Sax (or Flute) > Make the melody | A new track "Melody (Tenor Sax)" plays your tune; repeated syllables on one note stay separate notes |
+| 2 | Same, with "Line up with the beat: Eighths" and "Keep the notes in the song's key" | The notes sit on the beat and in the key; fix any in the piano roll |
+| 3 | A song with an Intro section and a Melody track: Band... > tick "Melody player" > Make the band | A "Lead (...)" track plays the end of the chorus melody in the Intro |
+| 4 | Same, with a lead vocal or melody | Short answers in the gaps between the sung lines; the piano no longer plays its own answers there |
+| 5 | Untick "Melody player", Make the band | The melody player's part is gone |
+
+---
+
+## Pad, flutes and saxophones test (1.24.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Change instrument > Worship Pad; hold a chord | It swells in softly, wide in stereo, and fades out slowly after you let go |
+| 2 | Try each preset (Warm Worship, Air, Soft Strings, Deep Swell, Dark Prayer, Bright Praise) | Each has its own colour; the sliders change brightness, width, movement, shimmer, swell, fade and space |
+| 3 | Orchestra installed: Change instrument > Free instruments (installed) | Flute (solo), Flutes (section), Clarinet, Oboe, Church Organ (pipes, full / soft) are listed and play |
+| 4 | Free SFZ instruments to download > Saxophones (MTG) > Download and install | Tenor, Alto, Soprano, Baritone Sax appear; a note held for several seconds keeps sounding |
+| 5 | Band... > Organ row's sound box | Worship Pad is listed; with it, the organ part plays on the pad |
+
+---
+
 ## Organ and band window test (1.23.0)
 
 | # | Test | Pass when |
