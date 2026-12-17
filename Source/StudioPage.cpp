@@ -160,6 +160,26 @@ StudioPage::StudioPage (StudioEngine& e, SongLibrary& lib)
     addChildComponent (*compEditor);
     compEditor->onClose = [this] { closeCompEditor(); };
     timeline.onOpenComp = [this] (te::WaveAudioClip* clip) { openCompEditor (clip); };
+    timeline.onSongTempo = [this] (double bpm) { tempoSlider.setValue (juce::roundToInt (bpm), juce::sendNotificationSync); };
+    timeline.onSongKey = [this] (const juce::String& k)
+    {
+        for (int i = 0; i < keyBox.getNumItems(); ++i)
+            if (keyBox.getItemText (i) == k) { keyBox.setSelectedItemIndex (i, juce::sendNotificationSync); return; }
+        // Spelt the other way (C# major for Db major...)
+        static const juce::StringArray sharps { "C#", "D#", "G#", "A#", "Gb" }, flats { "Db", "Eb", "Ab", "Bb", "F#" };
+        auto alt = k;
+        for (int i = 0; i < sharps.size(); ++i) alt = alt.replace (sharps[i] + " ", flats[i] + " ");
+        for (int i = 0; i < keyBox.getNumItems(); ++i)
+            if (keyBox.getItemText (i) == alt) { keyBox.setSelectedItemIndex (i, juce::sendNotificationSync); return; }
+    };
+    timeline.onSongTimeSig = [this] (int num, int den)
+    {
+        const auto text = juce::String (num) + "/" + juce::String (den);
+        for (int i = 0; i < timeSigBox.getNumItems(); ++i)
+            if (timeSigBox.getItemText (i) == text) { timeSigBox.setSelectedItemIndex (i, juce::sendNotificationSync); return; }
+        Dialogs::message (this, "Time signature", "The song can start in " + Song::timeSignatures().joinIntoString (", ")
+                                                   + ". For " + text + ", choose it from bar 2 onwards, or start the song in one of those.");
+    };
 
     // ---- Mixer (Step 12) -------------------------------------------------------
     mixer = std::make_unique<MixerView> (engine);

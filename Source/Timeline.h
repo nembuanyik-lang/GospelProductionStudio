@@ -4,6 +4,7 @@
 #include "StudioLookAndFeel.h"
 #include "ChordTrack.h"
 #include "Grooves.h"
+#include "SmoothScroll.h"
 
 class TimelineView;
 
@@ -27,6 +28,12 @@ private:
     Drag drag = Drag::none;
     double dragStartBeat = 0.0, origLoopStart = 0.0, origLoopEnd = 0.0;
     bool isInLoopStrip (int y) const   { return y >= getHeight() / 2; }
+
+    // Tempo, time-signature and key-change tags along the top (1.27)
+    struct Tag { juce::Rectangle<float> area; int kind = 0; double beat = 0.0; };      // kind: 0 tempo, 1 time signature, 2 key
+    std::vector<Tag> tags;
+    void paintTempoTags (juce::Graphics&, te::Edit&);
+    void showRulerMenu (double beat);
 
     TimelineView& owner;
 };
@@ -104,6 +111,7 @@ private:
     TimelineView& owner;
     Drag drag = Drag::none;
     double dragStartBeat = 0.0, origStart = 0.0, origEnd = 0.0;
+    bool dragStarted = false;     // a clip, section or chord only moves after the mouse travels a few pixels (1.26)
     int dragTargetLane = -1;
 };
 
@@ -123,7 +131,7 @@ public:
     void releaseEdit();                     // call before the song is closed
 
     // Geometry ---------------------------------------------------------------
-    static constexpr int headerWidth = 230, rulerHeight = 40, sectionLaneHeight = 34, chordLaneHeight = 38, trackHeight = 66;
+    static constexpr int headerWidth = 230, rulerHeight = 40, sectionLaneHeight = 34, chordLaneHeight = 38, trackHeight = 66, folderHeight = 30;
     static constexpr int chordLane = 1, firstTrackLane = 2;
 
     te::Edit* getEdit() const               { return engine.getEdit(); }
@@ -134,11 +142,17 @@ public:
     float  beatToX (double beat) const      { return (float) ((beat - scrollBeats) * pxPerBeat); }
     double xToBeat (float x) const          { return scrollBeats + x / pxPerBeat; }
     double snap (double beat) const;
+    double barStartAt (double beat) const;      // 1.27: bars follow time-signature changes
+    double beatsPerBarAt (double beat) const;
+    int    barNumberAt (double beat) const;      // counted from 1
     double getBeatsPerBar() const;
     double getPlayheadBeat() const;
 
     int  getNumLanes() const                { return (int) lanes.size(); }
     te::Track* getLane (int i) const        { return juce::isPositiveAndBelow (i, (int) lanes.size()) ? lanes[(size_t) i] : nullptr; }
+    juce::String getLaneFolder (int i) const { return juce::isPositiveAndBelow (i, (int) laneFolders.size()) ? laneFolders[(size_t) i] : juce::String(); }   // a folder line (1.27)
+    void newFolderWindow (te::AudioTrack* preselected, const juce::String& intoFolder = {});   // 1.27: group tracks in a folder
+    void toggleFolder (const juce::String& id);
     int  getLaneY (int i) const;
     int  getLaneHeight (int i) const;       // a track with its automation lane open is taller
     int  laneAtY (int y) const;
@@ -161,11 +175,22 @@ public:
     void addSectionAt (double beat);
     void zoomAround (double factor, float x);
     void scrollBy (double beats);
+    void askTempoChange (double beat);           // 1.27: tempo and time-signature changes part-way
+    void importMidiFile();                       // 1.27: a .mid file: its parts become instrument tracks
+    static void importMidiFileAt (juce::Component::SafePointer<TimelineView>, const juce::File&);
+    void askTimeSigChange (double beat);
+    void glideBy (double beats, double pixelsY);     // smooth scrolling (1.26): wheel, touchpad, scroll bar clicks
+    void wheelScroll (const juce::MouseWheelDetails&, bool sideways);
+    void noteUserScroll()                   { lastUserScroll = juce::Time::getMillisecondCounter(); }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;   // over the track names
     void zoomToFit();
     void rebuildHeaders();
     void refreshAll();
 
     std::function<void()> onTracksChanged;
+    std::function<void (double bpm)> onSongTempo;            // bar 1: the song's own tempo and time signature (the Studio's boxes)
+    std::function<void (int num, int den)> onSongTimeSig;
+    std::function<void (const juce::String& keyName)> onSongKey;   // "D major"
     std::function<void (te::MidiClip*)> onOpenClip;          // piano roll (Step 7)
     void openClip (te::Clip*);
     void insertGroove (te::AudioTrack&, const Grooves::Groove&, double beat);
@@ -220,6 +245,7 @@ private:
 
     StudioEngine& engine;
     std::vector<te::Track*> lanes;
+    std::vector<juce::String> laneFolders;      // the folder id of a folder line, else empty (1.27)
 
     double pxPerBeat = 18.0, scrollBeats = 0.0;
     int snapMode = 2;    // 0 off, 1 half beat, 2 beat, 3 bar
@@ -237,8 +263,14 @@ private:
     juce::Component headerHolder;
     juce::OwnedArray<juce::Component> headers;
     juce::OwnedArray<juce::Component> automationLanes;      // children of lanesView (Step 13)
-    juce::ScrollBar hScroll { false }, vScroll { true };
+    SmoothScroll::GentleScrollBar hScroll { false }, vScroll { true };
     juce::Rectangle<int> toolbarArea, cornerArea;
+
+    // Smooth scrolling (1.26)
+    struct Glide final : juce::Timer { std::function<void()> tick; void timerCallback() override { tick(); } } glide;
+    double glideBeats = 0.0, glideY = 0.0, smoothY = 0.0;
+    juce::uint32 lastUserScroll = 0;        // follow-the-playhead waits a moment after you scroll by hand
+    void glideTick();
 
     friend class TimelineRuler;
     friend class TimelineLanes;

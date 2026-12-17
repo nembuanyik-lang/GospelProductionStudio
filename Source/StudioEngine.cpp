@@ -4,6 +4,7 @@
 #include "SamplerPlugin.h"
 #include "OrganPlugin.h"
 #include "RhodesPlugin.h"
+#include "PadPlugin.h"
 #include "BassPlugin.h"
 #include "RoomReverbPlugin.h"
 #include "SfzFiles.h"
@@ -19,6 +20,8 @@
 #include "AnalyserPlugin.h"
 #include "Harmony.h"
 #include "TempoFollow.h"
+#include "TempoMap.h"
+#include "CrashReport.h"
 #include "SongFiles.h"
 #include "SongSafety.h"
 #include "BackgroundWork.h"
@@ -173,6 +176,7 @@ StudioEngine::StudioEngine()
     engine.getPluginManager().createBuiltInType<SamplerPlugin>();
     engine.getPluginManager().createBuiltInType<OrganPlugin>();
     engine.getPluginManager().createBuiltInType<RhodesPlugin>();
+    engine.getPluginManager().createBuiltInType<PadPlugin>();
     engine.getPluginManager().createBuiltInType<BassPlugin>();
     engine.getPluginManager().createBuiltInType<GuitarPlugin>();
     engine.getPluginManager().createBuiltInType<PercussionPlugin>();
@@ -587,6 +591,7 @@ te::Plugin* StudioEngine::getInstrumentPlugin (te::AudioTrack& track)
 
 te::Plugin* StudioEngine::setPluginInstrument (te::AudioTrack& track, const juce::PluginDescription& desc)
 {
+    CrashReport::note ("plugin instrument: " + desc.name + " (" + desc.manufacturerName + ") on " + track.getName());
     if (edit == nullptr)
         return nullptr;
 
@@ -606,6 +611,7 @@ te::Plugin* StudioEngine::setPluginInstrument (te::AudioTrack& track, const juce
 
 te::Plugin* StudioEngine::addEffect (te::AudioTrack& track, const juce::PluginDescription& desc)
 {
+    CrashReport::note ("plugin effect: " + desc.name + " (" + desc.manufacturerName + ") on " + track.getName());
     if (edit == nullptr)
         return nullptr;
     return addEffect (track, edit->getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, desc));
@@ -676,6 +682,7 @@ juce::String StudioEngine::getInstrumentId (te::AudioTrack& track)
     if (auto* s = dynamic_cast<SamplerPlugin*> (p)) return s->instrumentId.get();
     if (dynamic_cast<OrganPlugin*> (p) != nullptr)  return "organ";
     if (dynamic_cast<RhodesPlugin*> (p) != nullptr) return "rhodes";
+    if (dynamic_cast<PadPlugin*> (p) != nullptr)    return "pad";
     if (dynamic_cast<BassPlugin*> (p) != nullptr)   return "bassGospel";
     if (auto* g = dynamic_cast<GuitarPlugin*> (p))    return g->sound.get() == 1 ? "guitarNylon" : "guitar";
     if (auto* pc = dynamic_cast<PercussionPlugin*> (p)) return pc->mode.get() == 1 ? "balafon" : "percussion";
@@ -746,6 +753,7 @@ void StudioEngine::setInstrument (te::AudioTrack& track, const juce::String& ins
 
     const char* type = choice->kind == Instruments::Kind::organ   ? OrganPlugin::xmlTypeName
                      : choice->kind == Instruments::Kind::rhodes  ? RhodesPlugin::xmlTypeName
+                     : choice->kind == Instruments::Kind::pad     ? PadPlugin::xmlTypeName
                      : choice->kind == Instruments::Kind::bass    ? BassPlugin::xmlTypeName
                      : choice->kind == Instruments::Kind::guitar  ? GuitarPlugin::xmlTypeName
                      : choice->kind == Instruments::Kind::percussion ? PercussionPlugin::xmlTypeName
@@ -990,6 +998,7 @@ void StudioEngine::assignInputs()
 
 void StudioEngine::openSong (const Song& song, const juce::File& editFile)
 {
+    CrashReport::setContext ("song", song.title + " (" + song.key + ", " + juce::String (song.tempo) + " BPM, " + song.timeSignature + ")");
     if (openSongId == song.id && edit != nullptr)
     {
         applySongSettings (song);
@@ -1119,7 +1128,7 @@ struct StudioEngine::TempoStretcher final : private juce::Timer
         const auto bpm = edit->tempoSequence.getTempoAt (te::TimePosition()).getBpm();
         if (owner.onTempoStatus)
             owner.onTempoStatus ("Stretching " + juce::String ((int) jobs->size()) + (jobs->size() == 1 ? " recording" : " recordings")
-                                 + " to " + juce::String (juce::roundToInt (bpm)) + " BPM...");
+                                 + (TempoMap::hasChanges (*edit) ? juce::String (" to follow the tempo...") : " to " + juce::String (juce::roundToInt (bpm)) + " BPM..."));
 
         auto genRef = generation;
         auto aliveRef = owner.alive;
@@ -1172,6 +1181,33 @@ void StudioEngine::changeTempo (double bpm)
     if (mode != TempoFollow::Mode::keep)
         TempoFollow::prepareForChange (*edit);
     TempoFollow::setTempoKeepingRecordings (*edit, bpm);
+    tempoStretcher->tempoChanged();
+
+    if (mode == TempoFollow::Mode::keep)
+        TempoFollow::forget (*edit);
+    else if (mode == TempoFollow::Mode::ask && onAskTempoMode)
+        onAskTempoMode();
+}
+
+void StudioEngine::changeTempoMap (const std::function<void()>& change)
+{
+    if (edit == nullptr)
+        return;
+    if (tempoStretcher == nullptr)
+        tempoStretcher = std::make_unique<TempoStretcher> (*this);
+
+    edit->getUndoManager().beginNewTransaction();
+    const auto recordings = TempoFollow::recordings (*edit);
+    if (recordings.isEmpty())
+    {
+        change();
+        return;
+    }
+
+    const auto mode = TempoFollow::getMode (*edit);
+    if (mode != TempoFollow::Mode::keep)
+        TempoFollow::prepareForChange (*edit);
+    TempoFollow::changeKeepingRecordings (*edit, change);
     tempoStretcher->tempoChanged();
 
     if (mode == TempoFollow::Mode::keep)

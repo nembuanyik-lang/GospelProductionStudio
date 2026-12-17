@@ -18,7 +18,11 @@
 #include "MySounds.h"
 #include "SamplerPlugin.h"
 #include "Timeline.h"
+#include "TempoMap.h"
+#include "Folders.h"
+#include "MidiFiles.h"
 #include "Markers.h"
+#include "MelodyTools.h"
 #include "SfzFiles.h"
 #include "Arrange.h"
 #include "Breaths.h"
@@ -63,6 +67,168 @@ namespace
         }), true);
     }
 }
+
+//==============================================================================
+//  A folder line (1.27): click to open or shut; M and S for all its tracks
+//==============================================================================
+class FolderHeader final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    FolderHeader (TimelineView& o, const juce::String& folderId) : owner (o), id (folderId)
+    {
+        for (auto* b : { &muteButton, &soloButton })
+        {
+            b->setClickingTogglesState (false);
+            b->setWantsKeyboardFocus (false);
+            addAndMakeVisible (b);
+        }
+        muteButton.setTooltip ("Mute every track in this folder");
+        soloButton.setTooltip ("Solo every track in this folder");
+        muteButton.onClick = [this]
+        {
+            if (auto* ed = owner.getEdit()) { owner.beginUndoStep(); Folders::setMuted (*ed, id, ! Folders::allMuted (*ed, id)); owner.refreshAll(); }
+        };
+        soloButton.onClick = [this]
+        {
+            if (auto* ed = owner.getEdit()) { owner.beginUndoStep(); Folders::setSolo (*ed, id, ! Folders::anySolo (*ed, id)); owner.refreshAll(); }
+        };
+        setTooltip ("Click to open or shut the folder. Right-click: rename, colour, bus, remove");
+        refresh();
+    }
+
+    void refresh()
+    {
+        auto* ed = owner.getEdit();
+        if (ed == nullptr) return;
+        Folders::find (*ed, id, folder);
+        count = Folders::members (*ed, id).size();
+        const auto m = Folders::allMuted (*ed, id), s = Folders::anySolo (*ed, id);
+        muteButton.setColour (juce::TextButton::buttonColourId, m ? StudioColours::gold : StudioColours::card.brighter (0.1f));
+        soloButton.setColour (juce::TextButton::buttonColourId, s ? juce::Colour (0xff4fb3c8) : StudioColours::card.brighter (0.1f));
+        repaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        using namespace StudioColours;
+        auto b = getLocalBounds();
+        g.setColour (header.interpolatedWith (folder.colour, 0.10f));
+        g.fillRect (b);
+        g.setColour (folder.colour);
+        g.fillRect (b.removeFromLeft (5));
+        g.setColour (cardBorder);
+        g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
+
+        // Open: a triangle pointing down; shut: pointing right
+        juce::Path tri;
+        const auto cx = 17.0f, cy = getHeight() * 0.5f;
+        if (folder.open) tri.addTriangle (cx - 5.0f, cy - 3.0f, cx + 5.0f, cy - 3.0f, cx, cy + 4.0f);
+        else             tri.addTriangle (cx - 3.0f, cy - 5.0f, cx - 3.0f, cy + 5.0f, cx + 4.0f, cy);
+        g.setColour (text);
+        g.fillPath (tri);
+
+        auto textArea = getLocalBounds().withTrimmedLeft (28).withTrimmedRight (72);
+        g.setFont (studioFont (13.5f, true));
+        g.drawText (folder.name, textArea, juce::Justification::centredLeft, true);
+        const auto nameW = (int) juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), folder.name);
+        g.setColour (textDim);
+        g.setFont (studioFont (11.5f));
+        g.drawText (juce::String (count) + (count == 1 ? " track" : " tracks") + (folder.open ? "" : "  (shut)"),
+                    textArea.withTrimmedLeft (nameW + 10), juce::Justification::centredLeft, true);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (6, 5);
+        soloButton.setBounds (r.removeFromRight (28));
+        r.removeFromRight (4);
+        muteButton.setBounds (r.removeFromRight (28));
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu()) { showMenu(); return; }
+        owner.toggleFolder (id);
+    }
+
+private:
+    void showMenu()
+    {
+        auto* ed = owner.getEdit();
+        if (ed == nullptr) return;
+        juce::PopupMenu menu, buses;
+        menu.addItem (2, folder.open ? "Shut the folder" : "Open the folder");
+        menu.addItem (1, "Rename...");
+        addColourMenu (menu, 100);
+        menu.addSeparator();
+        menu.addItem (5, "Add tracks to this folder...");
+        menu.addItem (3, "Move the folder up");
+        menu.addItem (4, "Move the folder down");
+        menu.addSeparator();
+        const auto& kinds = Mixing::busKinds();
+        for (int k = 0; k < (int) kinds.size(); ++k)
+            buses.addItem (200 + k, kinds[(size_t) k].name);
+        menu.addSubMenu ("Send its tracks to a new bus (one volume and effects for all)", buses);
+        menu.addSeparator();
+        menu.addItem (6, "Remove the folder (keep the tracks)");
+        menu.addItem (7, "Delete the folder and its tracks...");
+
+        juce::Component::SafePointer<FolderHeader> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options(), [safe] (int r)
+        {
+            if (safe == nullptr || r == 0) return;
+            auto& view = safe->owner;
+            auto* edit = view.getEdit();
+            const auto fid = safe->id;
+            if (edit == nullptr) return;
+            if (r == 1)
+            {
+                askForName (&view, "Rename folder", safe->folder.name, [&view, fid] (const juce::String& n)
+                {
+                    if (auto* e = view.getEdit()) { view.beginUndoStep(); Folders::rename (*e, fid, n); view.rebuildHeaders(); }
+                });
+            }
+            else if (r == 2) view.toggleFolder (fid);
+            else if (r == 3 || r == 4) { view.beginUndoStep(); Folders::moveFolder (*edit, fid, r == 3 ? -1 : 1); view.rebuildHeaders(); }
+            else if (r == 5) view.newFolderWindow (nullptr, fid);
+            else if (r >= 100 && r < 100 + (int) std::size (palette)) { view.beginUndoStep(); Folders::setColour (*edit, fid, palette[r - 100]); view.rebuildHeaders(); }
+            else if (r >= 200 && r < 300)
+            {
+                view.beginUndoStep();
+                if (auto* bus = Mixing::createGroupBus (*edit, r - 200))
+                {
+                    bus->setName (StudioEngine::uniqueTrackName (*edit, safe->folder.name + " bus"));
+                    for (auto* t : Folders::members (*edit, fid)) Mixing::routeToBus (*t, bus);
+                }
+                view.rebuildHeaders();
+                if (view.onTracksChanged) view.onTracksChanged();
+            }
+            else if (r == 6) { view.beginUndoStep(); Folders::removeFolder (*edit, fid); view.rebuildHeaders(); }
+            else if (r == 7)
+            {
+                const auto n = Folders::members (*edit, fid).size();
+                juce::Component::SafePointer<TimelineView> sv (&view);
+                Dialogs::confirm (&view, "Delete the folder \"" + safe->folder.name + "\"",
+                                  "This deletes the folder and its " + juce::String (n) + (n == 1 ? " track" : " tracks") + " with their recordings and notes. Undo brings them back.",
+                                  "Delete", "Cancel", [sv, fid]
+                {
+                    if (sv == nullptr || sv->getEdit() == nullptr) return;
+                    sv->beginUndoStep();
+                    for (auto* t : Folders::members (*sv->getEdit(), fid)) sv->getEngine().deleteTrack (*t);
+                    Folders::tidy (*sv->getEdit());
+                    sv->rebuildHeaders();
+                    if (sv->onTracksChanged) sv->onTracksChanged();
+                });
+            }
+        });
+    }
+
+    TimelineView& owner;
+    juce::String id;
+    Folders::Folder folder;
+    int count = 0;
+    juce::TextButton muteButton { "M" }, soloButton { "S" };
+};
 
 //==============================================================================
 //  Header for the Chord Track lane
@@ -142,6 +308,11 @@ TimelineView::TimelineView (StudioEngine& e)
     addAndMakeVisible (lanesView);
 
     hScroll.setAutoHide (false);
+    hScroll.setSingleStepSize (1.0);           // the little arrows: one beat
+    vScroll.setSingleStepSize (33.0);          // half a track
+    hScroll.onPageClick = [this] (int d) { glideBy (d * 0.5 * lanesView.getWidth() / pxPerBeat, 0.0); };
+    vScroll.onPageClick = [this] (int d) { glideBy (0.0, d * 0.5 * lanesView.getHeight()); };
+    glide.tick = [this] { glideTick(); };
     hScroll.addListener (this);
     vScroll.addListener (this);
     addAndMakeVisible (hScroll);
@@ -154,6 +325,7 @@ TimelineView::TimelineView (StudioEngine& e)
 
 TimelineView::~TimelineView()
 {
+    glide.stopTimer();
     hScroll.removeListener (this);
     vScroll.removeListener (this);
 }
@@ -208,8 +380,29 @@ double TimelineView::getBeatsPerBar() const
 
 double TimelineView::snap (double beat) const
 {
-    const double grid = snapMode == 1 ? 0.5 : snapMode == 2 ? 1.0 : snapMode == 3 ? getBeatsPerBar() : 0.0;
+    if (snapMode == 3)
+        if (auto* ed = getEdit())
+            return TempoMap::nearestBarStart (*ed, juce::jmax (0.0, beat));      // bars follow time-signature changes (1.27)
+    const double grid = snapMode == 1 ? 0.5 : snapMode == 2 ? 1.0 : 0.0;
     return grid > 0.0 ? std::round (beat / grid) * grid : beat;
+}
+
+double TimelineView::barStartAt (double beat) const
+{
+    auto* ed = getEdit();
+    return ed != nullptr ? TempoMap::barStartAt (*ed, juce::jmax (0.0, beat)) : std::floor (beat / 4.0) * 4.0;
+}
+
+double TimelineView::beatsPerBarAt (double beat) const
+{
+    auto* ed = getEdit();
+    return ed != nullptr ? TempoMap::beatsPerBarAt (*ed, beat) : 4.0;
+}
+
+int TimelineView::barNumberAt (double beat) const
+{
+    auto* ed = getEdit();
+    return (ed != nullptr ? TempoMap::barIndexAt (*ed, beat) : (int) std::floor (beat / 4.0)) + 1;
 }
 
 double TimelineView::getPlayheadBeat() const
@@ -222,6 +415,7 @@ int TimelineView::getLaneHeight (int i) const
 {
     if (i == 0) return sectionLaneHeight;
     if (i == chordLane) return chordLaneHeight;
+    if (getLaneFolder (i).isNotEmpty() && getLane (i) == nullptr) return folderHeight;
     if (auto* at = dynamic_cast<te::AudioTrack*> (getLane (i)))
         if (Automation::isShown (*at))
             return trackHeight + AutomationLane::height;
@@ -263,6 +457,7 @@ juce::String TimelineView::trackSignature() const
         s << (juce::pointer_sized_int) ed << ":";
         for (auto* t : Mixing::getSongTracks (*ed))
             s << t->itemID.toString() << (Automation::isShown (*t) ? "a" : "") << ",";
+        s << Folders::signature (*ed);
     }
     return s;
 }
@@ -272,14 +467,20 @@ void TimelineView::rebuildHeaders()
     automationLanes.clear();
     headers.clear();
     lanes.clear();
+    laneFolders.clear();
 
     if (auto* ed = getEdit())
     {
         lanes.push_back (ed->getArrangerTrack());
         lanes.push_back (nullptr);                  // the Chord Track lane
+        laneFolders.resize (2);
 
-        for (auto* t : Mixing::getSongTracks (*ed))
-            lanes.push_back (t);
+        // Tracks, with folders (1.27): a folder line, then its tracks unless it is shut
+        for (const auto& row : Folders::rows (*ed, true))
+        {
+            lanes.push_back (row.track);
+            laneFolders.push_back (row.folder);
+        }
     }
 
     for (size_t i = 0; i < lanes.size(); ++i)
@@ -287,6 +488,7 @@ void TimelineView::rebuildHeaders()
         juce::Component* h = nullptr;
         if ((int) i == chordLane)    h = new ChordLaneHeader (*this);
         else if (lanes[i] != nullptr) h = new TrackHeader (*this, *lanes[i]);
+        else if (laneFolders[i].isNotEmpty()) h = new FolderHeader (*this, laneFolders[i]);
         else                          h = new juce::Component();
 
         headerHolder.addAndMakeVisible (h);
@@ -312,8 +514,12 @@ void TimelineView::rebuildHeaders()
 void TimelineView::refreshAll()
 {
     for (auto* h : headers)
+    {
         if (auto* th = dynamic_cast<TrackHeader*> (h))
             th->refresh();
+        else if (auto* fh = dynamic_cast<FolderHeader*> (h))
+            fh->refresh();
+    }
 
     if (auto* ed = getEdit())
     {
@@ -441,12 +647,26 @@ void TimelineView::addTrackMenu()
     menu.addItem (3, "SFZ instrument (your download)...");
     menu.addSeparator();
     menu.addItem (2, "Audio track (vocals, guitar)");
+    menu.addSeparator();
+    menu.addItem (5, "Folder (group tracks: Choir, Band...)...");
+    menu.addItem (4, "Import a MIDI file (.mid)...");
 
     juce::Component::SafePointer<TimelineView> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addTrackButton), [safe, pluginInstruments] (int result)
     {
         if (safe == nullptr || result == 0 || safe->getEdit() == nullptr)
             return;
+
+        if (result == 4)
+        {
+            safe->importMidiFile();
+            return;
+        }
+        if (result == 5)
+        {
+            safe->newFolderWindow (dynamic_cast<te::AudioTrack*> (safe->selectedTrack));
+            return;
+        }
 
         if (result == 3)
         {
@@ -559,8 +779,7 @@ void TimelineView::addSectionAt (double beat)
 
     juce::PopupMenu menu;
     const juce::StringArray types { "Intro", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Vamp", "Tag", "Interlude", "Outro" };
-    const auto bpb0 = getBeatsPerBar();
-    menu.addSectionHeader ("New section at bar " + juce::String ((int) std::floor (beat / bpb0 + 1.0e-6) + 1) + " (what is there moves later)");
+    menu.addSectionHeader ("New section at bar " + juce::String (barNumberAt (beat + 1.0e-6)) + " (what is there moves later)");
     for (int i = 0; i < types.size(); ++i)
         menu.addItem (i + 1, types[i]);
     menu.addSeparator();
@@ -599,6 +818,7 @@ void TimelineView::addSectionAt (double beat)
 
 void TimelineView::zoomAround (double factor, float x)
 {
+    glide.stopTimer();
     const auto beatAtX = xToBeat (x);
     pxPerBeat = juce::jlimit (2.0, 200.0, pxPerBeat * factor);
     scrollBeats = juce::jmax (0.0, beatAtX - x / pxPerBeat);
@@ -608,8 +828,65 @@ void TimelineView::zoomAround (double factor, float x)
 
 void TimelineView::scrollBy (double beats)
 {
+    glide.stopTimer();
     scrollBeats = juce::jmax (0.0, scrollBeats + beats);
     refreshAll();
+}
+
+//  Smooth scrolling (1.26): wheel and touchpad moves set a target and the view
+//  glides there over about a tenth of a second, instead of jumping.
+void TimelineView::glideBy (double beats, double pixelsY)
+{
+    noteUserScroll();
+    if (! glide.isTimerRunning())
+    {
+        glideBeats = scrollBeats;
+        glideY = smoothY = scrollY;
+    }
+
+    const auto maxY = (double) juce::jmax (0, getContentHeight() - juce::jmax (1, lanesView.getHeight()));
+    glideBeats = juce::jmax (0.0, glideBeats + beats);
+    glideY = juce::jlimit (0.0, maxY, glideY + pixelsY);
+
+    if (! glide.isTimerRunning())
+        glide.startTimerHz (60);
+}
+
+void TimelineView::glideTick()
+{
+    noteUserScroll();
+    scrollBeats += (glideBeats - scrollBeats) * 0.3;
+    smoothY += (glideY - smoothY) * 0.3;
+
+    const auto doneX = std::abs (glideBeats - scrollBeats) * pxPerBeat < 0.5;
+    const auto doneY = std::abs (glideY - smoothY) < 0.5;
+    if (doneX) scrollBeats = glideBeats;
+    if (doneY) smoothY = glideY;
+    scrollY = juce::roundToInt (smoothY);
+
+    if (doneX && doneY)
+        glide.stopTimer();
+    refreshAll();
+}
+
+void TimelineView::wheelScroll (const juce::MouseWheelDetails& w, bool sideways)
+{
+    const auto mostlySideways = std::abs (w.deltaX) > std::abs (w.deltaY);
+    if (sideways || mostlySideways)
+    {
+        const auto amount = mostlySideways ? w.deltaX : w.deltaY;
+        glideBy (-SmoothScroll::clampDelta (amount) * 260.0 / pxPerBeat, 0.0);      // one notch: about 120 pixels
+    }
+    else
+    {
+        glideBy (0.0, -SmoothScroll::clampDelta (w.deltaY) * 140.0);                // one notch: about one track
+    }
+}
+
+void TimelineView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    // Over the track names: scroll the tracks up and down (Shift: left and right)
+    wheelScroll (w, e.mods.isShiftDown());
 }
 
 void TimelineView::zoomToFit()
@@ -656,6 +933,8 @@ void TimelineView::updateScrollbars()
 
 void TimelineView::scrollBarMoved (juce::ScrollBar* bar, double newStart)
 {
+    glide.stopTimer();
+    noteUserScroll();
     if (bar == &hScroll)
         scrollBeats = juce::jmax (0.0, newStart);
     else
@@ -689,7 +968,8 @@ void TimelineView::timerCallback()
     const auto playing = ed->getTransport().isPlaying();
 
     // Follow the playhead while playing.
-    if (playing)
+    // ...but not while you are scrolling yourself: wait 3 seconds after your last scroll (1.26)
+    if (playing && juce::Time::getMillisecondCounter() - lastUserScroll > 3000 && ! glide.isTimerRunning())
     {
         const auto x = beatToX (playhead);
         if (x > lanesView.getWidth() - 40 || x < 0)
@@ -810,8 +1090,8 @@ void TimelineView::resized()
         zoomSlider.setBounds (t.removeFromRight (180));
     }
 
-    auto bottom = area.removeFromBottom (12);
-    auto right = area.removeFromRight (12);
+    auto bottom = area.removeFromBottom (16);      // 1.26: wider scroll bars, easier to grab on a touchpad
+    auto right = area.removeFromRight (16);
 
     auto top = area.removeFromTop (rulerHeight);
     cornerArea = top.removeFromLeft (headerWidth);
@@ -838,8 +1118,7 @@ void TimelineRuler::paint (juce::Graphics& g)
     if (ed == nullptr)
         return;
 
-    const auto bpb = owner.getBeatsPerBar();
-    const auto pxPerBar = owner.pxPerBeat * bpb;
+    const auto pxPerBar = owner.pxPerBeat * owner.getBeatsPerBar();
     const int labelEvery = pxPerBar >= 34 ? 1 : pxPerBar >= 17 ? 2 : pxPerBar >= 8 ? 4 : 8;
 
     // Loop band (lower half)
@@ -859,51 +1138,31 @@ void TimelineRuler::paint (juce::Graphics& g)
         g.fillRect (band.withLeft (band.getRight() - 3.0f));
     }
 
-    // Bars and beats
-    const auto firstBar = (int) std::floor (owner.scrollBeats / bpb);
-    for (int bar = juce::jmax (0, firstBar); ; ++bar)
+    // Bars and beats (1.27: bars follow time-signature changes)
+    for (const auto& bar : TempoMap::bars (*ed, owner.scrollBeats, owner.xToBeat ((float) getWidth())))
     {
-        const auto x = owner.beatToX (bar * bpb);
-        if (x > getWidth())
-            break;
+        const auto x = owner.beatToX (bar.start);
 
         g.setColour (cardBorder.brighter (0.3f));
         g.drawVerticalLine ((int) x, getHeight() * 0.25f, (float) getHeight());
 
-        if (bar % labelEvery == 0)
+        if (bar.index % labelEvery == 0)
         {
             g.setColour (text);
             g.setFont (studioFont (12.0f, true));
-            g.drawText (juce::String (bar + 1), (int) x + 4, 2, 40, 18, juce::Justification::centredLeft);
+            g.drawText (juce::String (bar.index + 1), (int) x + 4, 2, 40, 18, juce::Justification::centredLeft);
         }
 
         if (owner.pxPerBeat >= 10)
         {
             g.setColour (cardBorder);
-            for (int b = 1; b < (int) bpb; ++b)
-            {
-                const auto bx = owner.beatToX (bar * bpb + b);
-                g.drawVerticalLine ((int) bx, getHeight() * 0.62f, (float) getHeight());
-            }
+            for (int b = 1; b < (int) std::ceil (bar.length - 1.0e-6); ++b)
+                g.drawVerticalLine ((int) owner.beatToX (bar.start + b), getHeight() * 0.62f, (float) getHeight());
         }
     }
 
-    // Key changes: a tag with the new key
-    for (const auto& kc : KeyChanges::get (*ed))
-    {
-        const auto x = owner.beatToX (kc.beat);
-        if (x < -80.0f || x > getWidth()) continue;
-        const auto k = KeyChanges::shifted (owner.currentKey(), kc.shift);
-        const auto label = "Key " + Theory::noteName (k.tonic, k.flats) + (k.minor ? "m" : "");
-        g.setFont (studioFont (11.0f, true));
-        const auto w = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), label) + 10.0f;
-        const auto tag = juce::Rectangle<float> (x + 2.0f, 2.0f, w, getHeight() * 0.5f - 2.0f);
-        g.setColour (gold);
-        g.fillRoundedRectangle (tag, 3.0f);
-        g.fillRect (x - 1.0f, 0.0f, 2.0f, (float) getHeight());
-        g.setColour (juce::Colour (0xff15161b));
-        g.drawText (label, tag, juce::Justification::centred);
-    }
+    paintTempoTags (g, *ed);
+
 
     // Markers (1.21): red flags, "redo this part"
     {
@@ -934,6 +1193,250 @@ void TimelineRuler::paint (juce::Graphics& g)
     g.drawVerticalLine ((int) px, 0.0f, (float) getHeight());
 }
 
+//  Tags along the top of the ruler (1.27): key changes (gold), tempo changes (blue, with a slope when the
+//  tempo changes gradually) and time-signature changes (violet). Several at one bar sit side by side.
+void TimelineRuler::paintTempoTags (juce::Graphics& g, te::Edit& ed)
+{
+    using namespace StudioColours;
+    tags.clear();
+    const auto tempoColour = juce::Colour (0xff6fa8dc), sigColour = juce::Colour (0xffb48ead);
+    const auto showStart = TempoMap::hasChanges (ed);
+    const auto top = 2.0f, h = getHeight() * 0.5f - 3.0f;
+
+    struct Item { double beat; int kind; juce::String label; juce::Colour colour; double rampFrom = -1.0; };
+    std::vector<Item> items;
+    for (const auto& kc : KeyChanges::get (ed))
+    {
+        const auto k = KeyChanges::shifted (owner.currentKey(), kc.shift);
+        items.push_back ({ kc.beat, 2, "Key " + Theory::noteName (k.tonic, k.flats) + (k.minor ? "m" : ""), gold });
+    }
+    for (const auto& t : TempoMap::tempos (ed))
+        if (t.index > 0 || showStart)
+            items.push_back ({ t.beat, 0, TempoMap::bpmText (TempoMap::toDisplayBpm (ed, t.beat, t.bpm)) + " BPM", tempoColour, t.gradual ? t.rampFrom : -1.0 });
+    for (const auto& sg : TempoMap::sigs (ed))
+        if (sg.index > 0 || showStart)
+            items.push_back ({ sg.beat, 1, juce::String (sg.num) + "/" + juce::String (sg.den), sigColour });
+    std::stable_sort (items.begin(), items.end(), [] (const Item& a, const Item& b)
+                      { return a.beat < b.beat - 1.0e-6 || (std::abs (a.beat - b.beat) < 1.0e-6 && a.kind > b.kind); });
+
+    g.setFont (studioFont (11.0f, true));
+    double lastBeat = -1.0;
+    float nextX = 0.0f;
+    for (const auto& it : items)
+    {
+        const auto x = owner.beatToX (it.beat);
+        if (it.rampFrom >= 0.0)
+        {
+            // A gradual change: a slope from where it starts to the new tempo
+            const auto x0 = owner.beatToX (it.rampFrom);
+            if (x > -20.0f && x0 < getWidth())
+            {
+                const bool faster = TempoMap::bpmAt (ed, it.beat) > TempoMap::bpmAt (ed, it.rampFrom);
+                g.setColour (it.colour.withAlpha (0.8f));
+                g.drawLine (x0, faster ? top + h - 2.0f : top + 3.0f, x, faster ? top + 3.0f : top + h - 2.0f, 2.0f);
+            }
+        }
+        const auto w = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), it.label) + 10.0f;
+        auto left = x + 2.0f;
+        if (std::abs (it.beat - lastBeat) < 1.0e-6) left = nextX;
+        lastBeat = it.beat;
+        nextX = left + w + 3.0f;
+        if (left > getWidth() || left + w < 0.0f) continue;
+
+        const auto area = juce::Rectangle<float> (left, top, w, h);
+        g.setColour (it.colour);
+        if (it.kind != 2 || it.beat > 1.0e-6)
+            g.fillRect (x - 1.0f, 0.0f, 2.0f, top + h);
+        g.fillRoundedRectangle (area, 3.0f);
+        g.setColour (juce::Colour (0xff15161b));
+        g.drawText (it.label, area, juce::Justification::centred);
+        tags.push_back ({ area, it.kind, it.beat });
+    }
+}
+
+void TimelineRuler::showRulerMenu (double beat)
+{
+    auto* ed = owner.getEdit();
+    if (ed == nullptr) return;
+    const auto bar = owner.barNumberAt (beat + 1.0e-6);
+    const auto barBeat = owner.barStartAt (beat + 1.0e-6);
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("From bar " + juce::String (bar));
+    menu.addItem (1, "Change the tempo from bar " + juce::String (bar) + "...");
+    menu.addItem (2, "Change the time signature from bar " + juce::String (bar) + "...");
+    menu.addSeparator();
+    menu.addItem (3, "Add a marker here  (M)");
+    if (TempoMap::hasChanges (*ed))
+    {
+        menu.addSeparator();
+        menu.addItem (4, "Remove all tempo and time-signature changes");
+    }
+    juce::Component::SafePointer<TimelineRuler> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safe, barBeat, beat] (int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        auto& view = safe->owner;
+        if (r == 1) view.askTempoChange (barBeat);
+        else if (r == 2) view.askTimeSigChange (barBeat);
+        else if (r == 3)
+        {
+            if (auto* edit = view.getEdit()) { edit->getUndoManager().beginNewTransaction(); Markers::add (*edit, view.snap (beat)); }
+            view.refreshAll();
+        }
+        else if (r == 4)
+        {
+            view.getEngine().changeTempoMap ([&view] { if (auto* edit = view.getEdit()) TempoMap::removeAllChanges (*edit); });
+            view.refreshAll();
+        }
+    });
+}
+
+void TimelineView::askTempoChange (double beat)
+{
+    auto* ed = getEdit();
+    if (ed == nullptr) return;
+    // A change already at this beat is edited where it is; otherwise the new one goes on the bar
+    TempoMap::Tempo existing;
+    bool exists = false;
+    for (auto& t : TempoMap::tempos (*ed))
+        if (std::abs (t.beat - beat) < 1.0e-3) { existing = t; exists = true; }
+    if (! exists)
+    {
+        beat = barStartAt (beat + 1.0e-6);
+        for (auto& t : TempoMap::tempos (*ed))
+            if (std::abs (t.beat - beat) < 1.0e-3) { existing = t; exists = true; }
+    }
+    const auto inBar = beat - barStartAt (beat + 1.0e-6);
+    const auto bar = barNumberAt (beat + 1.0e-6);
+    const auto where = juce::String (bar) + (inBar > 1.0e-3 ? ", beat " + juce::String (juce::roundToInt (inBar) + 1) : juce::String());
+
+    const auto current = exists ? existing.bpm : TempoMap::bpmAt (*ed, beat);
+    auto* w = new juce::AlertWindow (beat < 1.0e-6 ? juce::String ("Tempo of the song") : "Tempo from bar " + where,
+                                     beat < 1.0e-6 ? juce::String ("The tempo the song starts with.")
+                                                   : "The new tempo starts at bar " + where + " and stays until the next change. "
+                                                     "The chords, sections, band and MIDI keep their bars; recordings stretch or stay, as you chose for this song.",
+                                     juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("bpm", TempoMap::bpmText (TempoMap::toDisplayBpm (*ed, beat, current)), "Tempo (BPM)");
+    const juce::StringArray how { "All at once, at this bar", "Gradually over 1 bar before", "Gradually over 2 bars before",
+                                  "Gradually over 4 bars before", "Gradually over 8 bars before" };
+    if (beat > 1.0e-6)
+    {
+        w->addComboBox ("how", how, "How the tempo gets there");
+        int sel = 0;
+        if (exists && existing.gradual)
+        {
+            const auto bars = barNumberAt (beat + 1.0e-6) - barNumberAt (existing.rampFrom + 1.0e-6);
+            sel = bars <= 1 ? 1 : bars <= 2 ? 2 : bars <= 4 ? 3 : 4;
+        }
+        w->getComboBoxComponent ("how")->setSelectedItemIndex (sel);
+    }
+    w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    if (exists && beat > 1.0e-6)
+        w->addButton ("Remove this change", 2);
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<TimelineView> safe (this);
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([w, safe, beat] (int result)
+    {
+        if (safe == nullptr || result == 0) return;
+        if (result == 2)
+        {
+            safe->getEngine().changeTempoMap ([safe, beat] { if (auto* e = safe->getEdit()) TempoMap::removeTempoChange (*e, beat); });
+            safe->refreshAll();
+            return;
+        }
+        const auto shown = w->getTextEditorContents ("bpm").retainCharacters ("0123456789.").getDoubleValue();
+        if (shown < 20.0 || shown > 300.0)
+        {
+            Dialogs::message (safe, "Tempo", "Please type a tempo between 20 and 300 BPM.");
+            return;
+        }
+        int gradual = 0;
+        if (auto* box = w->getComboBoxComponent ("how"))
+        {
+            const int bars[] = { 0, 1, 2, 4, 8 };
+            gradual = bars[juce::jlimit (0, 4, box->getSelectedItemIndex())];
+        }
+        auto* edNow = safe->getEdit();
+        if (edNow == nullptr) return;
+        const auto bpm = TempoMap::fromDisplayBpm (*edNow, beat, shown);
+        if (beat < 1.0e-6 && safe->onSongTempo)
+            safe->onSongTempo (shown);                     // the song's own tempo: as the Tempo box does
+        else
+            safe->getEngine().changeTempoMap ([safe, beat, bpm, gradual] { if (auto* e = safe->getEdit()) TempoMap::setTempoChange (*e, beat, bpm, gradual); });
+        safe->refreshAll();
+    }), true);
+}
+
+void TimelineView::askTimeSigChange (double beat)
+{
+    auto* ed = getEdit();
+    if (ed == nullptr) return;
+    beat = barStartAt (beat + 1.0e-6);
+    const auto bar = barNumberAt (beat + 1.0e-6);
+    bool exists = false;
+    for (auto& sg : TempoMap::sigs (*ed))
+        if (sg.index > 0 && std::abs (sg.beat - beat) < 1.0e-3) exists = true;
+    const auto [num, den] = TempoMap::sigAt (*ed, beat);
+
+    const juce::StringArray choices { "2/4", "3/4", "4/4", "5/4", "6/4", "6/8", "7/8", "9/8", "12/8" };
+    auto* w = new juce::AlertWindow (beat < 1.0e-6 ? juce::String ("Time signature of the song") : "Time signature from bar " + juce::String (bar),
+                                     beat < 1.0e-6 ? juce::String ("How the song counts its bars.")
+                                                   : "From bar " + juce::String (bar) + " the bars are counted this way, until the next change. "
+                                                     "A single 2/4 bar: set 2/4 here and the old time signature at the next bar.",
+                                     juce::MessageBoxIconType::NoIcon, this);
+    w->addComboBox ("sig", choices, "Beats in a bar");
+    const auto currentText = juce::String (num) + "/" + juce::String (den);
+    w->getComboBoxComponent ("sig")->setSelectedItemIndex (juce::jmax (0, choices.indexOf (currentText)));
+    if (choices.indexOf (currentText) < 0) w->getComboBoxComponent ("sig")->setSelectedItemIndex (2);
+    if (beat > 1.0e-6)
+    {
+        w->addComboBox ("len", { "Until the next change", "For 1 bar, then back", "For 2 bars, then back", "For 4 bars, then back" }, "How long");
+        w->getComboBoxComponent ("len")->setSelectedItemIndex (0);
+    }
+    w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    if (exists)
+        w->addButton ("Remove this change", 2);
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<TimelineView> safe (this);
+    const int oldNum = num, oldDen = den;
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([w, safe, beat, choices, oldNum, oldDen] (int result)
+    {
+        if (safe == nullptr || result == 0) return;
+        auto* e = safe->getEdit();
+        if (e == nullptr) return;
+        if (result == 2)
+        {
+            safe->getEngine().changeTempoMap ([e, beat] { TempoMap::removeTimeSigChange (*e, beat); });
+            safe->refreshAll();
+            return;
+        }
+        const auto text = choices[juce::jmax (0, w->getComboBoxComponent ("sig")->getSelectedItemIndex())];
+        const int n = text.upToFirstOccurrenceOf ("/", false, false).getIntValue();
+        const int d = text.fromFirstOccurrenceOf ("/", false, false).getIntValue();
+        int forBars = 0;
+        if (auto* box = w->getComboBoxComponent ("len"))
+        {
+            const int lens[] = { 0, 1, 2, 4 };
+            forBars = lens[juce::jlimit (0, 3, box->getSelectedItemIndex())];
+        }
+        if (beat < 1.0e-6 && safe->onSongTimeSig)
+        {
+            safe->onSongTimeSig (n, d);
+            safe->refreshAll();
+            return;
+        }
+        safe->getEngine().changeTempoMap ([e, beat, n, d, forBars, oldNum, oldDen]
+        {
+            TempoMap::setTimeSigChange (*e, beat, n, d);
+            if (forBars > 0)
+                TempoMap::setTimeSigChange (*e, beat + forBars * n, oldNum, oldDen);
+        });
+        safe->refreshAll();
+    }), true);
+}
+
 void TimelineRuler::mouseDown (const juce::MouseEvent& e)
 {
     auto* ed = owner.getEdit();
@@ -942,6 +1445,31 @@ void TimelineRuler::mouseDown (const juce::MouseEvent& e)
 
     const auto beat = owner.xToBeat ((float) e.x);
     dragStartBeat = beat;
+
+    // Tempo and time-signature tags: click to change, right-click for the menu (1.27)
+    if (! isInLoopStrip (e.y))
+    {
+        for (const auto& t : tags)
+            if (t.kind != 2 && t.area.expanded (2.0f).contains (e.position))
+            {
+                drag = Drag::none;
+                if (t.kind == 0) owner.askTempoChange (t.beat);
+                else owner.askTimeSigChange (t.beat);
+                return;
+            }
+        if (e.mods.isPopupMenu())
+        {
+            bool onMarker = false;
+            for (const auto& m : Markers::get (*ed))
+                onMarker = onMarker || std::abs ((float) e.x - (owner.beatToX (m.beat) + 8.0f)) <= 10.0f;
+            if (! onMarker)
+            {
+                drag = Drag::none;
+                showRulerMenu (beat);
+                return;
+            }
+        }
+    }
 
     // A marker flag: click jumps to it, right-click to delete
     if (! isInLoopStrip (e.y))
@@ -1054,7 +1582,11 @@ void TimelineRuler::mouseMove (const juce::MouseEvent& e)
 
 void TimelineRuler::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    owner.zoomAround (w.deltaY > 0 ? 1.15 : 1.0 / 1.15, (float) e.x);
+    // 1.26: the wheel over the bar numbers moves the song left and right; Ctrl + wheel zooms
+    if (e.mods.isCommandDown())
+        owner.zoomAround (SmoothScroll::zoomFactor (w.deltaY, 1.15), (float) e.x);
+    else
+        owner.wheelScroll (w, true);
 }
 
 //==============================================================================
@@ -1163,6 +1695,7 @@ TrackHeader::TrackHeader (TimelineView& o, te::Track& t)
         volume.setSkewFactorFromMidPoint (-12.0);
         volume.setDoubleClickReturnValue (true, 0.0);
         volume.setTooltip ("Volume (double-click for 0 dB)");
+        volume.setScrollWheelEnabled (false);      // scrolling over the track names must not change the volume (1.26)
         volume.setColour (juce::Slider::trackColourId, track.getColour().withAlpha (0.8f));
         volume.onValueChange = [this]
         {
@@ -1572,6 +2105,24 @@ void TrackHeader::showMenu()
     menu.addItem (1, "Rename...");
     addColourMenu (menu, 100);
     menu.addSeparator();
+    // Folders (1.27)
+    if (audioTrack != nullptr && owner.getEdit() != nullptr)
+    {
+        juce::PopupMenu folderMenu;
+        const auto mine = Folders::folderOf (*audioTrack);
+        Folders::Folder f;
+        if (mine.isNotEmpty() && Folders::find (*owner.getEdit(), mine, f))
+            folderMenu.addItem (12000, "Take it out of the folder \"" + f.name + "\"");
+        folderMenu.addItem (12001, "Put it in a new folder...");
+        int k = 0;
+        for (auto& other : Folders::get (*owner.getEdit()))
+        {
+            if (other.id != mine)
+                folderMenu.addItem (12100 + k, "Put it in \"" + other.name + "\"");
+            ++k;
+        }
+        menu.addSubMenu (mine.isNotEmpty() ? "Folder: " + f.name : juce::String ("Folder"), folderMenu);
+    }
     menu.addItem (2, "Move up");
     menu.addItem (3, "Move down");
     menu.addSeparator();
@@ -1591,6 +2142,21 @@ void TrackHeader::showMenu()
 
         const auto tracks = Mixing::getSongTracks (*ed);
         const auto index = tracks.indexOf (t);
+
+        if (result >= 12000 && result < 12200 && t != nullptr)
+        {
+            if (result == 12001) { view.newFolderWindow (t); return; }
+            view.beginUndoStep();
+            if (result == 12000) Folders::takeOut (*ed, *t);
+            else
+            {
+                const auto all = Folders::get (*ed);
+                if (juce::isPositiveAndBelow (result - 12100, (int) all.size()))
+                    Folders::addTo (*ed, *t, all[(size_t) (result - 12100)].id);
+            }
+            view.rebuildHeaders();
+            return;
+        }
 
         if (result == 1)
         {
@@ -1826,16 +2392,11 @@ void TrackHeader::showMenu()
             t->setColour (palette[result - 100]);
             view.rebuildHeaders();
         }
-        else if (result == 2 && index > 0)
+        else if ((result == 2 || result == 3) && index >= 0)
         {
+            // As the list shows it: folders move as one block; a track at a folder's edge leaves it (1.27)
             view.beginUndoStep();
-            ed->moveTrack (t, te::TrackInsertPoint (*tracks[index - 1], true));
-            view.rebuildHeaders();
-        }
-        else if (result == 3 && index >= 0 && index < tracks.size() - 1)
-        {
-            view.beginUndoStep();
-            ed->moveTrack (t, te::TrackInsertPoint (*tracks[index + 1], false));
+            Folders::moveTrack (*ed, *t, result == 2 ? -1 : 1);
             view.rebuildHeaders();
         }
         else if (result == 4)
@@ -1894,7 +2455,6 @@ void TimelineLanes::paint (juce::Graphics& g)
     if (ed == nullptr)
         return;
 
-    const auto bpb = owner.getBeatsPerBar();
     int totalClips = 0;
 
     // Lane backgrounds
@@ -1918,24 +2478,44 @@ void TimelineLanes::paint (juce::Graphics& g)
 
         g.setColour (cardBorder.withAlpha (0.7f));
         g.drawHorizontalLine (y + h - 1, 0.0f, (float) getWidth());
+
+        // A folder line (1.27): its colour, and where each of its tracks plays (one thin bar per track)
+        if (lane == nullptr && owner.getLaneFolder (i).isNotEmpty())
+        {
+            Folders::Folder f;
+            if (! Folders::find (*ed, owner.getLaneFolder (i), f)) continue;
+            g.setColour (f.colour.withAlpha (0.10f));
+            g.fillRect (0, y, getWidth(), h - 1);
+            const auto members = Folders::members (*ed, f.id);
+            const int shown = juce::jmin (6, members.size());
+            if (shown == 0) continue;
+            const auto barH = juce::jmax (2.0f, (h - 8.0f) / (float) shown - 1.0f);
+            for (int m = 0; m < shown; ++m)
+            {
+                const auto top = (float) y + 4.0f + m * (barH + 1.0f);
+                g.setColour (members[m]->getColour().withAlpha (0.8f));
+                for (auto* c : members[m]->getClips())
+                {
+                    const auto x1 = owner.beatToX (owner.timeToBeat (c->getPosition().getStart()));
+                    const auto x2 = owner.beatToX (owner.timeToBeat (c->getPosition().getEnd()));
+                    if (x2 < 0.0f || x1 > getWidth()) continue;
+                    g.fillRoundedRectangle (x1, top, juce::jmax (2.0f, x2 - x1), barH, 1.0f);
+                }
+            }
+        }
     }
 
-    // Grid
-    const auto firstBar = (int) std::floor (owner.scrollBeats / bpb);
-    for (int bar = juce::jmax (0, firstBar); ; ++bar)
+    // Grid (bars follow time-signature changes, 1.27)
+    for (const auto& bar : TempoMap::bars (*ed, owner.scrollBeats, owner.xToBeat ((float) getWidth())))
     {
-        const auto x = owner.beatToX (bar * bpb);
-        if (x > getWidth())
-            break;
-
         g.setColour (cardBorder.withAlpha (0.9f));
-        g.drawVerticalLine ((int) x, 0.0f, (float) getHeight());
+        g.drawVerticalLine ((int) owner.beatToX (bar.start), 0.0f, (float) getHeight());
 
         if (owner.pxPerBeat >= 14)
         {
             g.setColour (cardBorder.withAlpha (0.35f));
-            for (int b = 1; b < (int) bpb; ++b)
-                g.drawVerticalLine ((int) owner.beatToX (bar * bpb + b), 0.0f, (float) getHeight());
+            for (int b = 1; b < (int) std::ceil (bar.length - 1.0e-6); ++b)
+                g.drawVerticalLine ((int) owner.beatToX (bar.start + b), 0.0f, (float) getHeight());
         }
     }
 
@@ -2153,6 +2733,7 @@ void TimelineLanes::paint (juce::Graphics& g)
 void TimelineLanes::mouseDown (const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
+    dragStarted = false;
 
     // ---- Chord lane ----------------------------------------------------------
     if (owner.laneAtY (e.y + owner.scrollY) == owner.chordLane && owner.getEdit() != nullptr)
@@ -2257,6 +2838,14 @@ void TimelineLanes::mouseDown (const juce::MouseEvent& e)
 
 void TimelineLanes::mouseDrag (const juce::MouseEvent& e)
 {
+    // A light touch (a few pixels of wobble on a touchpad) must not move a clip, section or chord
+    if (! dragStarted)
+    {
+        if (e.getDistanceFromDragStart() < 5)
+            return;
+        dragStarted = true;
+    }
+
     if (dragChord.isValid() && drag != Drag::none && owner.getEdit() != nullptr)
     {
         const auto delta = owner.xToBeat ((float) e.x) - dragStartBeat;
@@ -2413,8 +3002,8 @@ void TimelineLanes::mouseDoubleClick (const juce::MouseEvent& e)
         if (! StudioEngine::isInstrumentTrack (*track))
             return;
 
-        const auto bpb = owner.getBeatsPerBar();
-        const auto start = std::floor (beat / bpb) * bpb;
+        const auto start = owner.barStartAt (beat);
+        const auto bpb = owner.beatsPerBarAt (start);
 
         owner.beginUndoStep();
         if (auto clip = track->insertMIDIClip ("Clip", te::TimeRange (owner.beatToTime (start), owner.beatToTime (start + bpb)), nullptr))
@@ -2429,19 +3018,9 @@ void TimelineLanes::mouseDoubleClick (const juce::MouseEvent& e)
 void TimelineLanes::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
     if (e.mods.isCommandDown())
-    {
-        owner.zoomAround (w.deltaY > 0 ? 1.15 : 1.0 / 1.15, (float) e.x);
-    }
-    else if (e.mods.isShiftDown() || std::abs (w.deltaX) > std::abs (w.deltaY))
-    {
-        const auto amount = std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY;
-        owner.scrollBy (-amount * 300.0 / owner.pxPerBeat);
-    }
+        owner.zoomAround (SmoothScroll::zoomFactor (w.deltaY, 1.15), (float) e.x);
     else
-    {
-        owner.scrollY = juce::roundToInt (owner.scrollY - w.deltaY * 200.0f);
-        owner.refreshAll();
-    }
+        owner.wheelScroll (w, e.mods.isShiftDown());
 }
 
 void TimelineLanes::showClipMenu (te::Clip& clip)
@@ -2454,6 +3033,7 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
         menu.addItem (6, "Open in piano roll");
         Patterns::addClipMenu (menu, clip, 960);
         menu.addItem (26, "Find the chords (put them on the Chord Track)...");
+        menu.addItem (29, "Save this clip as a MIDI file...");
         menu.addSeparator();
     }
     juce::PopupMenu fadesMenu;
@@ -2547,6 +3127,7 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
                           tr == nullptr || ! Harmony::isHarmonyTrack (*tr));
             menu.addItem (25, juce::String ("Harmony and choir stacks...") + (made > 0 ? "   [" + juce::String (made) + " parts]" : juce::String()),
                           tr == nullptr || ! Harmony::isHarmonyTrack (*tr));
+            menu.addItem (28, "Turn my singing into notes (melody on flute, sax...)...", tr == nullptr || ! Harmony::isHarmonyTrack (*tr));
             Slicer::addClipMenu (menu, 970);
         }
         if (Comp::recordedTakes (*wc).size() > 1)
@@ -2752,6 +3333,26 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
                 juce::CallOutBox::launchAsynchronously (std::move (content), r, nullptr);
             }
         }
+        else if (result == 29)
+        {
+            if (auto* mc = dynamic_cast<te::MidiClip*> (clipPtr.get()))
+            {
+                const auto dir = juce::File (StudioEngine::getTextSetting ("midiFolder", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getFullPathName()));
+                safe->chooser = std::make_unique<juce::FileChooser> ("Save the clip as a MIDI file", dir.getChildFile (juce::File::createLegalFileName (mc->getName()) + ".mid"), "*.mid");
+                te::Clip::Ptr keep (mc);
+                safe->chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [keep] (const juce::FileChooser& fc)
+                {
+                    auto f = fc.getResult();
+                    if (f == juce::File()) return;
+                    if (! f.hasFileExtension ("mid")) f = f.withFileExtension ("mid");
+                    if (auto* c = dynamic_cast<te::MidiClip*> (keep.get()))
+                    {
+                        StudioEngine::setTextSetting ("midiFolder", f.getParentDirectory().getFullPathName());
+                        if (MidiFiles::exportClip (*c, f)) f.revealToUser();
+                    }
+                });
+            }
+        }
         else if (result == 26 || result == 27)
         {
             juce::Component::SafePointer<TimelineView> view (safe.getComponent());
@@ -2771,6 +3372,26 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
                 content = Stems::createPanel (*wc, refresh);
             if (content != nullptr)
                 juce::CallOutBox::launchAsynchronously (std::move (content), safe->lanesView.getScreenBounds().withSizeKeepingCentre (10, 10), nullptr);
+        }
+        else if (result == 28)
+        {
+            if (auto* wc = dynamic_cast<te::WaveAudioClip*> (clipPtr.get()))
+            {
+                juce::Component::SafePointer<TimelineView> view (safe.getComponent());
+                auto content = MelodyTools::createPanel (*wc,
+                    [view] (double beat) { return view != nullptr ? view->keyAt (beat) : Theory::Key(); },
+                    [view] (const juce::String& name, juce::Colour colour, const juce::String& instrumentId, te::Track* after) -> te::AudioTrack*
+                    {
+                        return view != nullptr ? view->getEngine().addTrack (true, name, colour, after, instrumentId) : nullptr;
+                    },
+                    [view]
+                    {
+                        if (view == nullptr) return;
+                        view->refreshAll();
+                        if (view->onTracksChanged) view->onTracksChanged();
+                    });
+                juce::CallOutBox::launchAsynchronously (std::move (content), safe->lanesView.getScreenBounds().withSizeKeepingCentre (10, 10), nullptr);
+            }
         }
         else if (result == 25)
         {
@@ -2900,8 +3521,8 @@ void TimelineLanes::showLaneMenu (int laneIndex, double beat)
 
         if (result == 1)
         {
-            const auto bpb = safe->getBeatsPerBar();
-            const auto start = std::floor (beat / bpb) * bpb;
+            const auto start = safe->barStartAt (beat);
+            const auto bpb = safe->beatsPerBarAt (start);
             safe->beginUndoStep();
             if (auto clip = audioTrack->insertMIDIClip ("Clip", te::TimeRange (safe->beatToTime (start), safe->beatToTime (start + bpb)), nullptr))
             {
@@ -3037,7 +3658,7 @@ void TimelineLanes::showChordQuickMenu (double beat)
 
         const auto& chord = items[(size_t) result - 1];
         safe->beginUndoStep();
-        auto bpb = safe->getBeatsPerBar();
+        auto bpb = safe->beatsPerBarAt (beat);
         ChordTrack::clearRange (*safe->getEdit(), beat, beat + bpb);
         auto node = ChordTrack::add (*safe->getEdit(), chord, beat, bpb);
         safe->selectChord (node, false);
@@ -3474,7 +4095,7 @@ te::Clip* TimelineView::importFileAt (te::AudioTrack& track, const juce::File& f
 bool TimelineView::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (auto& f : files)
-        if (MySounds::isAudioFile (juce::File (f)))
+        if (MySounds::isAudioFile (juce::File (f)) || juce::File (f).hasFileExtension ("mid;midi;kar"))
             return getEdit() != nullptr;
     return false;
 }
@@ -3497,6 +4118,14 @@ void TimelineView::filesDropped (const juce::StringArray& files, int x, int y)
     auto* ed = getEdit();
     if (ed == nullptr)
         return;
+
+    // A MIDI file: the import window (1.27)
+    for (auto& f : files)
+        if (juce::File (f).hasFileExtension ("mid;midi;kar"))
+        {
+            importMidiFileAt (juce::Component::SafePointer<TimelineView> (this), juce::File (f));
+            return;
+        }
 
     const auto p = lanesView.getLocalPoint (this, juce::Point<int> (x, y));
     const auto lane = laneAtY (p.y + scrollY);
@@ -3644,4 +4273,163 @@ void TimelineView::showClipSettings (te::Clip& c)
     auto content = std::make_unique<ClipSettings> (*ac, *this);
     const auto r = lanesView.getScreenBounds().withSizeKeepingCentre (10, 10);
     juce::CallOutBox::launchAsynchronously (std::move (content), r, nullptr);
+}
+
+//==============================================================================
+//  MIDI files (1.27)
+void TimelineView::importMidiFile()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Import a MIDI file", juce::File (StudioEngine::getTextSetting ("midiFolder", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getFullPathName())), "*.mid;*.midi;*.kar");
+    juce::Component::SafePointer<TimelineView> safe (this);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe] (const juce::FileChooser& fc)
+    {
+        if (safe == nullptr || ! fc.getResult().existsAsFile()) return;
+        importMidiFileAt (safe, fc.getResult());
+    });
+}
+
+void TimelineView::importMidiFileAt (juce::Component::SafePointer<TimelineView> safe, const juce::File& file)
+{
+    if (safe == nullptr) return;
+    StudioEngine::setTextSetting ("midiFolder", file.getParentDirectory().getFullPathName());
+    MidiFiles::showImportWindow (safe->engine, file, safe->getPlayheadBeat(),
+        [safe] (double bpm) { if (safe != nullptr && safe->onSongTempo) safe->onSongTempo (bpm); },
+        [safe] (int n, int d) { if (safe != nullptr && safe->onSongTimeSig) safe->onSongTimeSig (n, d); },
+        [safe] (const juce::String& k) { if (safe != nullptr && safe->onSongKey) safe->onSongKey (k); },
+        [safe] (const MidiFiles::ImportResult& r)
+        {
+            if (safe == nullptr) return;
+            safe->rebuildHeaders();
+            safe->zoomToFit();
+            if (safe->onTracksChanged) safe->onTracksChanged();
+            if (r.tracks > 0)
+                Dialogs::message (safe, "MIDI file imported", "Brought in: " + r.report + ".\n\nTo put its chords on the Chord Track, right-click "
+                                  "the piano (or guitar) part > \"Find the chords\". Each track's sound can be changed with a right-click on its name.",
+                                  juce::MessageBoxIconType::InfoIcon);
+        });
+}
+
+//==============================================================================
+//  Folders (1.27)
+void TimelineView::toggleFolder (const juce::String& id)
+{
+    auto* ed = getEdit();
+    Folders::Folder f;
+    if (ed == nullptr || ! Folders::find (*ed, id, f)) return;
+    Folders::setOpen (*ed, id, ! f.open);
+    rebuildHeaders();
+}
+
+namespace
+{
+    // "Choir: Alto, Tenor, Soprano": a name and the tracks to put in the folder
+    class FolderWindow final : public juce::Component
+    {
+    public:
+        FolderWindow (TimelineView& v, te::AudioTrack* preselected, const juce::String& into) : view (v), intoFolder (into)
+        {
+            auto* ed = view.getEdit();
+            Folders::Folder target;
+            const bool adding = ed != nullptr && into.isNotEmpty() && Folders::find (*ed, into, target);
+            nameLabel.setText (adding ? "Add tracks to \"" + target.name + "\"" : juce::String ("Folder name"), juce::dontSendNotification);
+            nameLabel.setFont (studioFont (14.0f, true));
+            addAndMakeVisible (nameLabel);
+            nameEditor.setVisible (! adding);
+            addChildComponent (nameEditor);
+
+            int vocals = 0, total = 0;
+            if (ed != nullptr)
+                for (auto* t : Mixing::getSongTracks (*ed))
+                {
+                    if (Folders::folderOf (*t) == into && into.isNotEmpty()) continue;
+                    auto* b = new juce::ToggleButton (t->getName() + (Folders::folderOf (*t).isNotEmpty() ? "  (moves out of its folder)" : juce::String()));
+                    b->setToggleState (t == preselected, juce::dontSendNotification);
+                    list.addAndMakeVisible (b);
+                    boxes.add (b);
+                    tracks.add (t);
+                    if (t == preselected) { ++total; if (! StudioEngine::isInstrumentTrack (*t)) ++vocals; }
+                }
+            nameEditor.setText (total > 0 && vocals == total ? "Voices" : total > 0 ? "Band" : "Folder", false);
+            hint.setText ("Tick the tracks to group. The folder line folds them shut to save room; nothing about the sound changes.", juce::dontSendNotification);
+            hint.setColour (juce::Label::textColourId, StudioColours::textDim);
+            hint.setFont (studioFont (12.5f));
+            hint.setMinimumHorizontalScale (1.0f);          // two lines rather than tiny letters
+            hint.setJustificationType (juce::Justification::topLeft);
+            addAndMakeVisible (hint);
+            viewport.setViewedComponent (&list, false);
+            viewport.setScrollBarsShown (true, false);
+            addAndMakeVisible (viewport);
+            okButton.setButtonText (adding ? "Add" : "Make the folder");
+            okButton.onClick = [this] { run(); };
+            cancelButton.setButtonText ("Cancel");
+            cancelButton.onClick = [this] { close(); };
+            addAndMakeVisible (okButton);
+            addAndMakeVisible (cancelButton);
+            setSize (440, juce::jmin (560, 190 + boxes.size() * 28));
+        }
+
+        void paint (juce::Graphics& g) override { g.fillAll (StudioColours::background); }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (16);
+            nameLabel.setBounds (r.removeFromTop (24));
+            if (nameEditor.isVisible()) { nameEditor.setBounds (r.removeFromTop (30)); r.removeFromTop (6); }
+            hint.setBounds (r.removeFromTop (36));
+            auto buttons = r.removeFromBottom (34);
+            cancelButton.setBounds (buttons.removeFromRight (100));
+            buttons.removeFromRight (8);
+            okButton.setBounds (buttons.removeFromRight (150));
+            r.removeFromBottom (8);
+            viewport.setBounds (r);
+            const int w = r.getWidth() - viewport.getScrollBarThickness() - 2;
+            list.setSize (w, boxes.size() * 28);
+            for (int i = 0; i < boxes.size(); ++i) boxes[i]->setBounds (0, i * 28, w, 26);
+        }
+
+    private:
+        void run()
+        {
+            auto* ed = view.getEdit();
+            if (ed == nullptr) return;
+            juce::Array<te::AudioTrack*> chosen;
+            for (int i = 0; i < boxes.size(); ++i) if (boxes[i]->getToggleState()) chosen.add (tracks[i]);
+            if (chosen.isEmpty()) return;
+            view.beginUndoStep();
+            if (intoFolder.isNotEmpty())
+                for (auto* t : chosen) Folders::addTo (*ed, *t, intoFolder);
+            else
+                Folders::create (*ed, nameEditor.getText().trim(), chosen);
+            view.rebuildHeaders();
+            close();
+        }
+
+        void close()
+        {
+            if (auto* dw = findParentComponentOfClass<juce::DialogWindow>()) dw->exitModalState (0);
+        }
+
+        TimelineView& view;
+        juce::String intoFolder;
+        juce::Label nameLabel, hint;
+        juce::TextEditor nameEditor;
+        juce::Viewport viewport;
+        juce::Component list;
+        juce::OwnedArray<juce::ToggleButton> boxes;
+        juce::Array<te::AudioTrack*> tracks;
+        juce::TextButton okButton, cancelButton;
+    };
+}
+
+void TimelineView::newFolderWindow (te::AudioTrack* preselected, const juce::String& intoFolder)
+{
+    if (getEdit() == nullptr) return;
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (new FolderWindow (*this, preselected, intoFolder));
+    o.dialogTitle = intoFolder.isNotEmpty() ? "Add tracks to the folder" : "New folder";
+    o.dialogBackgroundColour = StudioColours::background;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.escapeKeyTriggersCloseButton = true;
+    o.launchAsync();
 }

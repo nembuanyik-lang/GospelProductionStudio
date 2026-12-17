@@ -121,7 +121,7 @@ void RollRuler::mouseDrag (const juce::MouseEvent& e)
 
 void RollRuler::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    owner.zoomX (w.deltaY > 0 ? 1.15 : 1.0 / 1.15, (float) e.x);
+    owner.zoomX (SmoothScroll::zoomFactor (w.deltaY, 1.15), (float) e.x);
 }
 
 //==============================================================================
@@ -203,9 +203,9 @@ void RollKeys::mouseUp (const juce::MouseEvent&)
 void RollKeys::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
     if (e.mods.isCommandDown() || e.mods.isAltDown())
-        owner.zoomY (w.deltaY > 0 ? 1.12f : 1.0f / 1.12f, (float) e.y);
+        owner.zoomY ((float) SmoothScroll::zoomFactor (w.deltaY, 1.12), (float) e.y);
     else
-        owner.scrollYBy (-juce::roundToInt (w.deltaY * 220.0f));
+        owner.scrollYBy (-juce::roundToInt (SmoothScroll::clampDelta (w.deltaY) * 150.0f));
 }
 
 //==============================================================================
@@ -650,16 +650,16 @@ void RollGrid::mouseDoubleClick (const juce::MouseEvent& e)
 void RollGrid::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
     if (e.mods.isCommandDown())
-        owner.zoomX (w.deltaY > 0 ? 1.15 : 1.0 / 1.15, (float) e.x);
+        owner.zoomX (SmoothScroll::zoomFactor (w.deltaY, 1.15), (float) e.x);
     else if (e.mods.isAltDown())
-        owner.zoomY (w.deltaY > 0 ? 1.12f : 1.0f / 1.12f, (float) e.y);
+        owner.zoomY ((float) SmoothScroll::zoomFactor (w.deltaY, 1.12), (float) e.y);
     else if (e.mods.isShiftDown() || std::abs (w.deltaX) > std::abs (w.deltaY))
     {
         const auto amount = std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY;
-        owner.scrollXBy (-amount * 300.0 / owner.pxPerBeat);
+        owner.scrollXBy (-SmoothScroll::clampDelta (amount) * 260.0 / owner.pxPerBeat);
     }
     else
-        owner.scrollYBy (-juce::roundToInt (w.deltaY * 220.0f));
+        owner.scrollYBy (-juce::roundToInt (SmoothScroll::clampDelta (w.deltaY) * 150.0f));
 }
 
 bool RollGrid::keyPressed (const juce::KeyPress& key)

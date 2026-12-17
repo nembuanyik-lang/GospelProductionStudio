@@ -21,9 +21,15 @@ namespace TempoFollow
             return fm;
         }
 
-        double songBpm (te::Edit& edit)
+        // 1.27: the tempo where a recording sits (a song can change tempo part-way)
+        double bpmAtTime (te::Edit& edit, te::TimePosition t)
         {
-            return edit.tempoSequence.getTempoAt (te::TimePosition()).getBpm();
+            return edit.tempoSequence.getBpmAt (t);
+        }
+
+        double bpmAtBeat (te::Edit& edit, double beat)
+        {
+            return bpmAtTime (edit, edit.tempoSequence.toTime (te::BeatPosition::fromBeats (juce::jmax (0.0, beat))));
         }
 
         juce::File tempoFolderFor (const juce::File& source)
@@ -85,10 +91,10 @@ namespace TempoFollow
     void prepareForChange (te::Edit& edit)
     {
         auto& ts = edit.tempoSequence;
-        const auto bpm = songBpm (edit);
         for (auto* c : recordings (edit))
         {
             auto& s = c->state;
+            const auto bpm = bpmAtTime (edit, c->getPosition().getStart());
             // Already waiting for a stretch: its place in beats is still the one to keep
             if ((bool) s.getProperty (waitingId, false))
                 continue;
@@ -118,7 +124,11 @@ namespace TempoFollow
         auto* tempo = edit.tempoSequence.getTempo (0);
         if (tempo == nullptr || std::abs (tempo->getBpm() - newBpm) < 1.0e-6)
             return;
+        changeKeepingRecordings (edit, [tempo, newBpm] { tempo->setBpm (newBpm); });
+    }
 
+    void changeKeepingRecordings (te::Edit& edit, const std::function<void()>& change)
+    {
         // Recordings: kept in seconds while the tempo changes (MIDI, chords and loops follow the beat)
         std::vector<std::pair<te::Clip::Ptr, int>> previous;
         for (auto* c : recordings (edit))
@@ -126,7 +136,7 @@ namespace TempoFollow
             previous.push_back ({ c, (int) c->getSyncType() });
             c->state.setProperty (te::IDs::sync, (int) te::Clip::syncAbsolute, nullptr);
         }
-        tempo->setBpm (newBpm);
+        change();
         for (auto& [c, sync] : previous)
             c->state.setProperty (te::IDs::sync, sync, nullptr);
 
@@ -147,7 +157,7 @@ namespace TempoFollow
         const auto pos = c.getPosition();
         s.setProperty (startId, ts.toBeats (pos.getStart()).inBeats(), nullptr);
         s.setProperty (endId, ts.toBeats (pos.getEnd()).inBeats(), nullptr);
-        s.setProperty (offsetId, pos.getOffset().inSeconds() / juce::jmax (1.0e-6, (double) s[bpmId] / songBpm (c.edit)), nullptr);
+        s.setProperty (offsetId, pos.getOffset().inSeconds() / juce::jmax (1.0e-6, (double) s[bpmId] / bpmAtTime (c.edit, pos.getStart())), nullptr);
         s.setProperty (srcId, now.getFullPathName(), nullptr);
         s.setProperty (madeId, now.getFullPathName(), nullptr);
         s.setProperty (waitingId, true, nullptr);
@@ -172,10 +182,10 @@ namespace TempoFollow
     std::vector<Job> jobsFor (te::Edit& edit)
     {
         std::vector<Job> jobs;
-        const auto bpm = songBpm (edit);
         for (auto* c : recordings (edit))
         {
             if (! (bool) c->state.getProperty (waitingId, false)) continue;
+            const auto bpm = bpmAtBeat (edit, (double) c->state[startId]);
             Job j;
             j.clip = c->itemID;
             j.source = juce::File (c->state[srcId].toString());
@@ -240,7 +250,7 @@ namespace TempoFollow
         if (c == nullptr || juce::File (c->state[srcId].toString()) != job.source || ! job.dest.existsAsFile())
             return false;
         auto& ts = edit.tempoSequence;
-        const auto bpm = songBpm (edit);
+        const auto bpm = bpmAtBeat (edit, (double) c->state[startId]);
         const auto ratio = (double) c->state[bpmId] / bpm;
         if (std::abs (ratio - job.ratio) > 1.0e-6)
             return false;                                             // the tempo changed again since: a newer job follows

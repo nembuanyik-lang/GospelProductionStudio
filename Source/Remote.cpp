@@ -721,7 +721,7 @@ void RemoteServer::buildState()
         const auto pos = edit->getTransport().getPosition();
         nowMs = juce::Time::getMillisecondCounterHiRes();
         beat = ts.toBeats (pos).inBeats();
-        bpm = ts.getTempoAt (pos).getBpm();
+        bpm = ts.getBpmAt (pos);       // follows tempo changes (1.27)
         const auto bb = ts.toBarsAndBeats (pos);
         const int bpb = juce::jmax (1, bb.numerator);
 

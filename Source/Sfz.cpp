@@ -29,6 +29,43 @@ int noteNumberFromText (const juce::String& textIn)
 
 namespace
 {
+    // A FLAC file converted from a looped WAV keeps the WAV's "smpl" chunk in an APPLICATION block
+    // with the id "riff". Read the first loop from it (start and end in samples, end included).
+    void readFlacLoop (const juce::File& file, juce::int64& loopStart, juce::int64& loopEnd)
+    {
+        juce::FileInputStream in (file);
+        if (! in.openedOk()) return;
+        char magic[4];
+        if (in.read (magic, 4) != 4 || std::memcmp (magic, "fLaC", 4) != 0) return;
+        for (int blocks = 0; blocks < 64 && ! in.isExhausted(); ++blocks)
+        {
+            juce::uint8 h[4];
+            if (in.read (h, 4) != 4) return;
+            const bool last = (h[0] & 0x80) != 0;
+            const int type = h[0] & 0x7f;
+            const int len = (h[1] << 16) | (h[2] << 8) | h[3];
+            if (type == 2 && len >= 8 + 36 + 24 && len < 1 << 20)
+            {
+                juce::MemoryBlock body;
+                if (in.readIntoMemoryBlock (body, len) != (size_t) len) return;
+                const auto* d = static_cast<const juce::uint8*> (body.getData());
+                auto le32 = [d] (int at) { return (juce::uint32) d[at] | ((juce::uint32) d[at + 1] << 8) | ((juce::uint32) d[at + 2] << 16) | ((juce::uint32) d[at + 3] << 24); };
+                if (std::memcmp (d, "riff", 4) == 0 && std::memcmp (d + 4, "smpl", 4) == 0)
+                {
+                    const int data = 12;                       // "riff", "smpl", chunk size
+                    if (le32 (data + 28) > 0 && len >= data + 36 + 24)
+                    {
+                        loopStart = (juce::int64) le32 (data + 36 + 8);
+                        loopEnd   = (juce::int64) le32 (data + 36 + 12);
+                    }
+                    return;
+                }
+            }
+            else if (! in.setPosition (in.getPosition() + len))
+                return;
+            if (last) return;
+        }
+    }
     // Reads a file with #include and #define handled, comments removed.
     // #include paths are relative to the main .sfz file's folder (the SFZ standard); a path that is not
     // found there is tried next to the including file.
@@ -551,6 +588,9 @@ InstrumentPtr load (const juce::File& sfzFile, std::atomic<bool>* cancel, std::a
                 s.loopStart = meta.getValue ("Loop0Start", "-1").getLargeIntValue();
                 s.loopEnd = meta.getValue ("Loop0End", "-1").getLargeIntValue();
             }
+            // ... and in FLAC files: the WAV "smpl" chunk kept in a "riff" application block (1.24)
+            else if (pr.sample.hasFileExtension ("flac"))
+                readFlacLoop (pr.sample, s.loopStart, s.loopEnd);
 
             const int chunk = 65536;
             temp.setSize (numCh, chunk, false, false, true);

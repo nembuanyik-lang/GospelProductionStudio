@@ -1,4 +1,6 @@
 #pragma once
+
+#include "SmoothScroll.h"
 #include "RollTools.h"
 
 #include "Timeline.h"
@@ -213,7 +215,7 @@ private:
     RollKeys keys { *this };
     RollGrid grid { *this };
     RollVelocity velocity { *this };
-    juce::ScrollBar hScroll { false }, vScroll { true };
+    SmoothScroll::GentleScrollBar hScroll { false }, vScroll { true };   // 1.26: no run-away paging
 
     juce::Rectangle<int> toolbarArea, titleArea, footerArea;
     double lastFollowBeat = -1.0;

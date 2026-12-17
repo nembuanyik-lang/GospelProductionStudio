@@ -34,6 +34,9 @@ namespace TempoFollow
     // Changes the tempo keeping recordings where they are in seconds (nothing drifts in between)
     void setTempoKeepingRecordings (te::Edit&, double newBpm);
 
+    // 1.27: any change to the tempo map (a tempo or time-signature change part-way) keeping recordings in seconds
+    void changeKeepingRecordings (te::Edit&, const std::function<void()>& change);
+
     // A tool put another file back on the clip (e.g. "Remove timing correction"): that file is the
     // original at the tempo it was made for, and the clip will be stretched to the current tempo
     void sourceReplaced (te::WaveAudioClip&);

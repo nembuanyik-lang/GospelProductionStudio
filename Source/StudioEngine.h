@@ -79,6 +79,8 @@ public:
     std::function<void()> onAskTempoMode;                    // first tempo change in a song with recordings
     std::function<void (const juce::String&)> onTempoStatus; // "Stretching 3 recordings to 100 BPM..." or empty
     void tempoModeChosen();                                  // after the answer: start stretching if asked to
+    // 1.27: a tempo or time-signature change part-way through the song (TempoMap), recordings handled as above
+    void changeTempoMap (const std::function<void()>& change);
 
     //==========================================================================
     // Transport
