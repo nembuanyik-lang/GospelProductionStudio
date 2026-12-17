@@ -3667,7 +3667,7 @@ namespace RenderTest
             for (auto& f : after) if (! before.contains (f)) made = f;
             const auto text = made.loadFileAsString();
             ok (made.existsAsFile() && text.contains ("A test problem") && text.contains ("Where it failed") && text.contains ("'Record' button"),
-                "written to " + made.getFileName() + " with where it failed");
+                "written to " + made.getFileName() + ", saying where it went wrong");
             const auto unseen = CrashReport::newestUnseenCrash();
             CrashReport::markSeen (unseen);
             ok (unseen == made && CrashReport::newestUnseenCrash() == juce::File(), "offered once at the next start, then not again");
