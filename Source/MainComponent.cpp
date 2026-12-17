@@ -1,6 +1,7 @@
 #include "Help.h"
 #include "InstrumentPanel.h"
 #include "MainComponent.h"
+#include "CrashReport.h"
 #include "ChordTrack.h"
 #include "BinaryData.h"
 #include "LatencyCheck.h"
@@ -156,6 +157,12 @@ MainComponent::MainComponent()
         juce::Timer::callAfterDelay (1500, [self, showcase] { if (self != nullptr) self->buildShowcase (juce::File (showcase)); });
     }
 
+    if (auto* device = studio.getAudioDeviceManager().getCurrentAudioDevice())
+        CrashReport::setContext ("audio", device->getTypeName() + ": " + device->getName() + ", " + juce::String (device->getCurrentSampleRate(), 0)
+                                          + " Hz, " + juce::String (device->getCurrentBufferSizeSamples()) + " samples");
+    else
+        CrashReport::setContext ("audio", "no audio device");
+
     // The app did not close properly last time (power cut, crash): offer to open the song again (Step 43)
     if (auto previous = SongSafety::Session::previousEndedUnexpectedly())
     {
@@ -171,11 +178,23 @@ void MainComponent::offerRecovery (const SongSafety::Session::Previous& p)
     const auto* song = p.songId.isNotEmpty() ? songLibrary.find (p.songId) : nullptr;
     const auto cutOff = SongSafety::Session::findCutOffRecordings (p, nullptr);
 
-    juce::String message ("Gospel Production Studio did not close properly last time (for example a power cut).\n\n");
+    // 1.27: a crash leaves a problem report; a freeze or power cut leaves the diary of what was done
+    const auto crash = CrashReport::newestUnseenCrash();
+    CrashReport::markSeen (crash);
+    const auto reportText = crash.existsAsFile() ? crash.loadFileAsString()
+                                                 : CrashReport::buildReport ("The app did not close properly last time (a freeze, the computer switched off, or the app was ended)");
+    const auto reportTitle = crash.existsAsFile() ? juce::String ("Problem report") : juce::String ("What happened last time");
+
+    juce::String message (crash.existsAsFile() ? "Gospel Production Studio closed because of an error last time. Sorry about that.\n\n"
+                                               : "Gospel Production Studio did not close properly last time (for example a power cut).\n\n");
+    if (crash.existsAsFile())
+        message << "A problem report was written. \"Show the problem report\" lets you copy it and send it to whoever helps you with the app, so it can be fixed.\n\n";
     if (song == nullptr)
     {
         message << "No song was open, so nothing was lost.";
-        Dialogs::message (nullptr, "Welcome back", message, juce::MessageBoxIconType::InfoIcon);
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions{}.withIconType (juce::MessageBoxIconType::InfoIcon).withTitle ("Welcome back").withMessage (message)
+                                          .withButton ("OK", 0).withButton (crash.existsAsFile() ? "Show the problem report" : "What happened?", 2),
+                                      [reportText, reportTitle] (int r) { if (r == 2) CrashReport::showWindow (reportTitle, reportText); });
         return;
     }
     message << "Your song \"" << song->title << "\" was saved automatically every few seconds, so at most the last few seconds of work are missing.";
@@ -191,9 +210,16 @@ void MainComponent::offerRecovery (const SongSafety::Session::Previous& p)
         .withTitle ("Welcome back")
         .withMessage (message)
         .withButton ("Open the song", 1)
+        .withButton (crash.existsAsFile() ? "Show the problem report" : "What happened?", 2)
         .withButton ("Not now", 0),
-        [safe, id, p] (int ok)
+        [safe, id, p, reportText, reportTitle] (int ok)
         {
+            if (ok == 2)
+            {
+                CrashReport::showWindow (reportTitle, reportText);
+                if (safe != nullptr) safe->libraryPage.onOpenInStudio (id);
+                return;
+            }
             if (ok != 1 || safe == nullptr)
                 return;
             safe->libraryPage.onOpenInStudio (id);
@@ -299,6 +325,7 @@ void MainComponent::setBanner (bool visible)
 //==============================================================================
 void MainComponent::showPage (Page newPage)
 {
+    CrashReport::setContext ("page", newPage == Page::library ? "Song Library" : newPage == Page::studio ? "Studio" : "Engine & Devices");
     if (page == Page::library && newPage != Page::library)
         libraryPage.flush();
     panel.reset();

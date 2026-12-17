@@ -1,4 +1,5 @@
 #include "Backing.h"
+#include "TempoMap.h"
 #include "Harmony.h"
 #include "Grooves.h"
 #include "Mixing.h"
@@ -6,9 +7,11 @@
 #include "SamplerPlugin.h"
 #include "OrganPlugin.h"
 #include "RhodesPlugin.h"
+#include "PadPlugin.h"
 #include "BassPlugin.h"
 #include "KeyChanges.h"
 #include "SfzFiles.h"
+#include "MelodyTools.h"
 #include "GuitarPlugin.h"
 #include "StudioLookAndFeel.h"
 #include "Instruments.h"
@@ -1213,6 +1216,10 @@ namespace Backing
         o->setProperty ("growth", growth);
         o->setProperty ("humanise", humanise);
         o->setProperty ("keepEdited", keepEdited);
+        o->setProperty ("lead", lead);
+        o->setProperty ("leadSound", leadSound);
+        o->setProperty ("leadIntro", leadIntro);
+        o->setProperty ("leadAnswers", leadAnswers);
         return juce::JSON::toString (juce::var (o), true);
     }
 
@@ -1240,6 +1247,10 @@ namespace Backing
         s.drumVariation = flag ("drumVariation", true);
         s.growth = flag ("growth", true);
         s.keepEdited = flag ("keepEdited", true);
+        s.lead = flag ("lead", false);
+        s.leadSound = v["leadSound"].toString();
+        s.leadIntro = flag ("leadIntro", true);
+        s.leadAnswers = flag ("leadAnswers", true);
         if (v.hasProperty ("humanise")) s.humanise = (float) (double) v["humanise"];
         return s;
     }
@@ -1270,7 +1281,7 @@ namespace Backing
         {
             case bass:   groups = { "Bass" }; break;
             case keys:   groups = { "Pianos", "Simple" }; break;
-            case organ:  groups = { "Organ", "Pianos" }; break;
+            case organ:  groups = { "Organ", "Pads", "Pianos" }; break;
             case guitar: groups = { "Guitar" }; break;
             default:     groups = { "Drums" }; break;
         }
@@ -1435,7 +1446,7 @@ namespace Backing
         te::AudioTrack* byName = nullptr;
         for (auto* t : Mixing::getSongTracks (edit))
         {
-            if (! StudioEngine::isInstrumentTrack (*t)) continue;
+            if (! StudioEngine::isInstrumentTrack (*t) || t->state.getProperty ("gpsBandLead", false)) continue;
             const auto id = StudioEngine::getInstrumentId (*t);
             const auto name = t->getName().toLowerCase();
             bool exact = false, named = false;
@@ -1493,6 +1504,7 @@ namespace Backing
             t->setColour (colour);
             const char* type = instrumentId == "organ" ? OrganPlugin::xmlTypeName
                              : instrumentId == "rhodes" ? RhodesPlugin::xmlTypeName
+                             : instrumentId == "pad" ? PadPlugin::xmlTypeName
                              : instrumentId == "bassGospel" ? BassPlugin::xmlTypeName : SamplerPlugin::xmlTypeName;
             if (auto p = edit.getPluginCache().createNewPlugin (type, {}))
             {
@@ -1516,7 +1528,7 @@ namespace Backing
 
     int playerOfClip (const te::Clip& c)
     {
-        if (! isBandClip (c)) return -1;
+        if (! isBandClip (c) || c.state.getProperty ("gpsBandLead", false)) return -1;
         if (c.state.hasProperty (playerId)) return juce::jlimit (0, numPlayers - 1, (int) c.state.getProperty (playerId));
         if (auto* t = dynamic_cast<te::AudioTrack*> (c.getTrack()))
             for (int p = 0; p < numPlayers; ++p)
@@ -1528,8 +1540,9 @@ namespace Backing
     // Each arrangement sees every chord at its true pitch (so a walk-up into the new key lands right);
     // only its passing notes and fills use that stretch's scale.
     static std::vector<Part> arrangeInKeys (te::Edit& edit, const std::vector<ChordTrack::Event>& events, const std::vector<SectionSpan>& sections,
-                                            const Theory::Key& key, double bpb, const Settings& settings)
+                                            const Theory::Key& key, double bpb, const Settings& settings, double origin = 0.0)
     {
+        // 'origin': where these (shifted) beats really are in the song, for the key-change lookups (1.27)
         const auto regs = KeyChanges::regions (edit);
         if (regs.size() == 1 && regs.front().shift == 0)
             return arrange (events, sections, key, bpb, settings);
@@ -1540,7 +1553,7 @@ namespace Backing
             auto local = events;
             for (auto& e : local)
             {
-                const int d = KeyChanges::shiftAt (edit, e.start) - r.shift;       // this chord seen from region r's key
+                const int d = KeyChanges::shiftAt (edit, e.start + origin) - r.shift;       // this chord seen from region r's key
                 if (d == 0) continue;
                 e.chord.root = ((e.chord.root + d) % 12 + 12) % 12;
                 if (e.chord.bass >= 0) e.chord.bass = ((e.chord.bass + d) % 12 + 12) % 12;
@@ -1550,15 +1563,73 @@ namespace Backing
                 auto it = std::find_if (out.begin(), out.end(), [&] (const Part& x) { return x.player == p.player; });
                 if (it == out.end()) { out.push_back ({ p.player, {} }); it = out.end() - 1; }
                 for (auto n : p.notes)
-                    if (n.start >= r.start - 1.0e-6 && n.start < r.end - 1.0e-6)
+                    if (n.start + origin >= r.start - 1.0e-6 && n.start + origin < r.end - 1.0e-6)
                     {
-                        n.length = juce::jmin (n.length, r.end - n.start);
+                        n.length = juce::jmin (n.length, r.end - origin - n.start);
                         it->notes.push_back (n);
                     }
             }
         }
         for (auto& p : out)
             std::sort (p.notes.begin(), p.notes.end(), [] (const Note& a, const Note& b) { return a.start < b.start; });
+        return out;
+    }
+
+    // 1.27: a song with time-signature changes (a 2/4 bar, a section in 3/4) is arranged once per stretch, each
+    // with its own bar length, as if that stretch started the song (so its bars start where the ruler's do)
+    static std::vector<Part> arrangeInSigs (te::Edit& edit, const std::vector<ChordTrack::Event>& events, const std::vector<SectionSpan>& sections,
+                                            const Theory::Key& key, double bpb, const Settings& settings)
+    {
+        const auto sigList = TempoMap::sigs (edit);
+        if (sigList.size() <= 1)
+            return arrangeInKeys (edit, events, sections, key, bpb, settings);
+
+        std::vector<Part> out;
+        for (size_t i = 0; i < sigList.size(); ++i)
+        {
+            const double from = i == 0 ? 0.0 : sigList[i].beat;
+            const double to = i + 1 < sigList.size() ? sigList[i + 1].beat : 1.0e9;
+            std::vector<ChordTrack::Event> local;
+            for (auto e : events)
+                if (e.start < to - 1.0e-6 && e.start + e.length > from + 1.0e-6)
+                {
+                    const auto end = juce::jmin (to, e.start + e.length);
+                    e.start = juce::jmax (from, e.start) - from;
+                    e.length = end - from - e.start;
+                    local.push_back (e);
+                }
+            if (local.empty()) continue;
+
+            std::vector<SectionSpan> localSections;
+            for (auto sct : sections)
+                if (sct.start < to - 1.0e-6 && sct.end > from + 1.0e-6)
+                {
+                    sct.start = juce::jmax (from, sct.start) - from;
+                    sct.end = juce::jmin (to, sct.end) - from;
+                    localSections.push_back (sct);
+                }
+            auto localSettings = settings;
+            localSettings.singing.clear();
+            for (auto [a, b] : settings.singing)
+                if (a < to && b > from)
+                    localSettings.singing.push_back ({ juce::jmax (from, a) - from, juce::jmin (to, b) - from });
+
+            for (auto& p : arrangeInKeys (edit, local, localSections, key, (double) sigList[i].num, localSettings, from))
+            {
+                auto it = std::find_if (out.begin(), out.end(), [&] (const Part& x) { return x.player == p.player; });
+                if (it == out.end()) { out.push_back ({ p.player, {} }); it = out.end() - 1; }
+                for (auto n : p.notes)
+                {
+                    n.start += from;
+                    if (n.start >= to - 1.0e-6) continue;
+                    n.length = juce::jmin (n.length, to - n.start);
+                    it->notes.push_back (n);
+                }
+            }
+        }
+        for (auto& p : out)
+            std::sort (p.notes.begin(), p.notes.end(), [] (const Note& a, const Note& b) { return a.start < b.start; });
+        juce::ignoreUnused (bpb);
         return out;
     }
 
@@ -1575,11 +1646,13 @@ namespace Backing
         const auto& style = styles()[(size_t) juce::jlimit (0, (int) styles().size() - 1, settings.style)];
 
         auto withSinger = settings;
-        if (settings.answer && withSinger.singing.empty())
+        const bool leadAnswers = settings.lead && settings.leadAnswers && settings.onlyPlayer < 0;
+        if (leadAnswers) withSinger.answer = false;               // the melody player answers the singer instead
+        if (withSinger.answer && withSinger.singing.empty())
             withSinger.singing = findSinging (edit);              // the band answers where the singer rests
         if (settings.onlyPlayer >= 0)
             for (int p = 0; p < numPlayers; ++p) withSinger.players[p] = p == settings.onlyPlayer;
-        const auto parts = arrangeInKeys (edit, events, getSections (edit), key, bpb, withSinger);
+        const auto parts = arrangeInSigs (edit, events, getSections (edit), key, bpb, withSinger);
         auto& ts = edit.tempoSequence;
         auto* um = &edit.getUndoManager();
         const double first = std::floor (events.front().start / bpb + 1.0e-6) * bpb;
@@ -1658,6 +1731,89 @@ namespace Backing
             made.add (playerName (p) + " on " + track->getName());
         }
 
+        // ---- The melody player (1.25) ----
+        juce::String leadReport;
+        if (settings.onlyPlayer < 0)
+        {
+            te::AudioTrack* leadTrack = nullptr;
+            for (auto* t : te::getAudioTracks (edit))
+                if (t->state.getProperty ("gpsBandLead", false)) leadTrack = t;
+            bool keepLead = false;
+            if (leadTrack != nullptr)
+            {
+                bool edited = false;
+                for (auto* c : leadTrack->getClips()) edited = edited || isEditedBandClip (*c);
+                keepLead = edited && settings.keepEdited && settings.lead;       // your edited melody part stays yours
+                if (keepLead)
+                    kept.add ("Melody player");
+                else
+                    for (auto* c : leadTrack->getClips())
+                        if (isBandClip (*c)) c->removeFromParent();
+            }
+            if (settings.lead && ! keepLead)
+            {
+                const auto wanted = settings.leadSound.isNotEmpty() ? settings.leadSound : MelodyTools::bestLeadSound();
+                const auto soundName = MelodyTools::nameOf (wanted);
+                if (leadTrack == nullptr)
+                {
+                    const auto inst = wanted.startsWith ("sfz:") ? juce::String ("rhodes") : wanted;
+                    leadTrack = makeTrack ? makeTrack (numPlayers, "Lead (" + soundName + ")", juce::Colour (0xff4fb3c8), inst)
+                                          : makeOwnTrack (edit, "Lead (" + soundName + ")", juce::Colour (0xff4fb3c8), inst);
+                    if (leadTrack != nullptr)
+                    {
+                        leadTrack->state.setProperty ("gpsBandLead", true, nullptr);
+                        if (wanted.startsWith ("sfz:")) StudioEngine::setSfzInstrument (*leadTrack, juce::File (wanted.fromFirstOccurrenceOf ("sfz:", false, false)));
+                        created.add (leadTrack->getName());
+                    }
+                }
+                else if (currentSoundId (*leadTrack) != wanted)
+                {
+                    if (wanted.startsWith ("sfz:")) StudioEngine::setSfzInstrument (*leadTrack, juce::File (wanted.fromFirstOccurrenceOf ("sfz:", false, false)));
+                    else if (setSound) setSound (*leadTrack, wanted);
+                    leadTrack->setName ("Lead (" + soundName + ")");
+                    newSounds.add (leadTrack->getName());
+                }
+                if (leadTrack != nullptr)
+                {
+                    MelodyTools::LeadOptions lo;
+                    lo.intro = settings.leadIntro;
+                    lo.answers = settings.leadAnswers;
+                    lo.range = MelodyTools::rangeFor (soundName);
+                    const juce::String styleName (style.name);
+                    lo.ballad = styleName.containsIgnoreCase ("ballad") || styleName.containsIgnoreCase ("worship") || styleName.containsIgnoreCase ("hymn")
+                                || styleName.containsIgnoreCase ("12/8") || style.stepsPerBeat <= 2;
+                    int answers = 0;
+                    bool fromMelody = false;
+                    auto keyAt = [&edit, key] (double b) { return KeyChanges::keyAt (edit, key, b); };
+                    const auto notes = MelodyTools::leadPart (events, getSections (edit), MelodyTools::findMelodyNotes (edit), findSinging (edit),
+                                                              keyAt, bpb, lo, &answers, &fromMelody);
+                    if (! notes.empty())
+                    {
+                        auto clip = leadTrack->insertMIDIClip ("Band: melody player",
+                                                               te::TimeRange (ts.toTime (te::BeatPosition::fromBeats (first)), ts.toTime (te::BeatPosition::fromBeats (last + 0.01))), nullptr);
+                        if (clip != nullptr)
+                        {
+                            clip->state.setProperty (bandId, style.name, um);
+                            clip->state.setProperty ("gpsBandLead", true, um);
+                            for (auto& n : notes)
+                                clip->getSequence().addNote (n.pitch, te::BeatPosition::fromBeats (juce::jmax (0.0, n.start - first)),
+                                                             te::BeatDuration::fromBeats (juce::jmax (0.05, n.length)), n.velocity, 0, um);
+                            clip->state.setProperty (sigId, signatureOf (*clip), um);
+                        }
+                    }
+                    leadReport << " Melody player: " << soundName;
+                    bool hasIntro = false;
+                    for (auto& s : getSections (edit)) hasIntro = hasIntro || s.name.containsIgnoreCase ("intro");
+                    if (settings.leadIntro)
+                        leadReport << (! hasIntro ? juce::String (", no Intro section yet (add one to hear it open the song)")
+                                                  : fromMelody ? juce::String (", the end of your chorus melody in the intro")
+                                                               : juce::String (", its own melody line in the intro (put your melody on a track called Melody to have it play yours)"));
+                    if (settings.leadAnswers) leadReport << ", " << answers << " answers between the sung lines";
+                    leadReport << ".";
+                }
+            }
+        }
+
         // Remember how the band was made, so one player can be remade the same way
         auto toSave = settings;
         toSave.onlyPlayer = -1;
@@ -1672,7 +1828,7 @@ namespace Backing
         edit.state.setProperty ("gpsBandSettings", toSave.toString(), nullptr);
         edit.state.setProperty ("gpsBandStyle", styles()[(size_t) toSave.style].name, nullptr);
 
-        if (made.isEmpty() && kept.isEmpty())
+        if (made.isEmpty() && kept.isEmpty() && leadReport.isEmpty())
             return "Choose at least one player.";
         juce::String report;
         if (! made.isEmpty())
@@ -1686,6 +1842,7 @@ namespace Backing
                    << " (right-click it, \"Band: play it again\", to replace it).";
         if (ownClips > 0)
             report << " " << ownClips << " of your own clips are on those tracks at the same time: mute or delete them if they clash.";
+        report << leadReport;
         return report.trim();
     }
 
@@ -1838,6 +1995,26 @@ namespace Backing
                 keepToggle.setToggleState (saved.keepEdited, juce::dontSendNotification);
                 for (auto* t : { &sectionsToggle, &fillsToggle, &endingToggle, &answerToggle, &drumToggle, &growthToggle, &keepToggle })
                     addAndMakeVisible (*t);
+
+                // The melody player (1.25)
+                leadToggle.setToggleState (saved.lead, juce::dontSendNotification);
+                leadToggle.setTooltip ("A sax, flute or violin that plays the melody in the Intro and short answers between your sung lines");
+                leadIds = MelodyTools::melodyInstruments();
+                const auto bestLead = MelodyTools::bestLeadSound();
+                leadSound.addItem ("Best installed: " + MelodyTools::nameOf (bestLead), 1);
+                for (size_t i = 0; i < leadIds.size(); ++i)
+                {
+                    leadSound.addItem (leadIds[i].second, (int) i + 2);
+                    if (saved.leadSound == leadIds[i].first) leadSound.setSelectedId ((int) i + 2, juce::dontSendNotification);
+                }
+                if (leadSound.getSelectedId() == 0) leadSound.setSelectedId (1, juce::dontSendNotification);
+                leadSound.setTooltip ("The melody player's instrument. For a real sax: Change instrument > Free SFZ instruments to download > Saxophones (MTG)");
+                leadIntroToggle.setToggleState (saved.leadIntro, juce::dontSendNotification);
+                leadIntroToggle.setTooltip ("In the Intro: the end of your chorus melody (from a track called Melody), or its own melody line on the chords");
+                leadAnswerToggle.setToggleState (saved.leadAnswers, juce::dontSendNotification);
+                leadAnswerToggle.setTooltip ("Short phrases where the singer rests (the piano and guitar leave these gaps to it)");
+                for (juce::Component* c : { (juce::Component*) &leadToggle, (juce::Component*) &leadSound, (juce::Component*) &leadIntroToggle, (juce::Component*) &leadAnswerToggle })
+                    addAndMakeVisible (c);
                 answerToggle.setTooltip ("Where the singer rests (a track named Lead, Vocal or Melody), the piano, guitar or bass plays a short answer. Without a vocal yet: at the end of each 4-bar phrase");
                 drumToggle.setTooltip ("A crash on each new section, an open hi-hat at the end of each phrase, soft ghost notes on the snare in the fuller sections");
                 growthToggle.setTooltip ("The first verse is sparer (no guitar or organ yet), the last chorus lifts (louder, piano an octave up, crashes), and the band builds into each new section");
@@ -1888,7 +2065,7 @@ namespace Backing
                 };
                 addAndMakeVisible (makeButton);
                 addAndMakeVisible (removeButton);
-                setSize (620, 548);
+                setSize (620, 604);
                 update();
             }
 
@@ -1913,6 +2090,11 @@ namespace Backing
                 s.keepEdited = keepToggle.getToggleState();
                 s.sectionPlayers = sectionPlayers;
                 s.humanise = (float) humanise.getValue() / 100.0f;
+                s.lead = leadToggle.getToggleState();
+                const int li = leadSound.getSelectedId() - 2;
+                s.leadSound = li >= 0 && li < (int) leadIds.size() ? leadIds[(size_t) li].first : juce::String();
+                s.leadIntro = leadIntroToggle.getToggleState();
+                s.leadAnswers = leadAnswerToggle.getToggleState();
                 return s;
             }
 
@@ -2075,6 +2257,17 @@ namespace Backing
                         r.removeFromTop (2);
                     }
                 }
+                {
+                    // The melody player
+                    auto line = r.removeFromTop (26);
+                    labels.push_back ({ line.removeFromLeft (90), "Melody" });
+                    leadToggle.setBounds (line.removeFromLeft (220));
+                    line.removeFromLeft (96);
+                    leadSound.setBounds (line.reduced (0, 1));
+                    auto line2 = r.removeFromTop (24).withTrimmedLeft (90);
+                    leadIntroToggle.setBounds (line2.removeFromLeft (line2.getWidth() / 2));
+                    leadAnswerToggle.setBounds (line2);
+                }
                 r.removeFromTop (6);
                 {
                     auto line = r.removeFromTop (26);
@@ -2124,7 +2317,12 @@ namespace Backing
                                answerToggle { "Answer the singer (short runs)" },
                                drumToggle { "Drum variety (crash, open hat, ghosts)" },
                                growthToggle { "The song grows (sparer first verse)" },
-                               keepToggle { "Keep the band parts I have edited" };
+                               keepToggle { "Keep the band parts I have edited" },
+                               leadToggle { "Melody player (sax, flute...)" },
+                               leadIntroToggle { "Plays the melody in the intro" },
+                               leadAnswerToggle { "Answers between the sung lines" };
+            juce::ComboBox leadSound;
+            std::vector<std::pair<juce::String, juce::String>> leadIds;
             juce::Slider humanise;
             juce::TextButton makeButton { "Make the band" }, removeButton { "Remove the band" },
                              justButton { "Just my chords" }, fullButton { "Full band" }, whereButton { "Who plays where..." };

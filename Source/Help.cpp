@@ -1,4 +1,5 @@
 #include "Help.h"
+#include "CrashReport.h"
 #include "StudioLookAndFeel.h"
 
 namespace Help
@@ -41,6 +42,12 @@ namespace Help
               "Since 1.18 the band plays like session players: each chord moves as little as possible from the last, the organ is a soft pad under the piano, the guitar picks above it, answers stay near the chords and the drummer is relaxed. On an older song press Band... > Make the band again.\nStill too much? In Band...: style Worship ballad, \"Just my chords\", Level Simple, and switch off the players you do not need (piano, bass and drums are enough for a verse).\nNote: \"Just my chords\" and Level \"Simple\" both leave out the fills and runs, even if their boxes are ticked. \"Full band\" (next to \"Just my chords\") brings everything back: fills, growth, drum variety and Normal levels.", "Band" },
             { "The organ sounds harsh, or I want strings or a choir instead of the organ", "organ harsh bad loud gritty sound replace strings choir pad band organ player soft worship ballad",
               "Since 1.23 the band chooses an organ setting that suits the style: the soft \"Soft Worship Pad\" under a worship ballad, the full sound only for a shout (an organ setting you chose yourself is never changed). The organ itself sounds more like a real tonewheel organ (its real gear tuning, the faint leak between wheels, the Leslie cabinet in a room).\nStrings or a choir instead: in Band..., the Organ row's sound box lists your installed String Section, Choir (aahs), Violins, Cellos and Horns (install the free orchestra first: Change instrument > \"Free SFZ instruments to download...\"). Choose one and press Make the band: the organ part (long, held chords) is played on it.\nStill too present? Lower the Organ track by 6 to 10 dB: in a ballad it should be felt, not heard.", "Band" },
+            { "How do I play a melody (not only chords)?", "melody lead line tune flute sax violin play melody notes sing to notes hum convert voice to midi",
+              "Three ways. 1. Play it: + Track > an instrument track, call it Melody, Change instrument > Flute, Tenor Sax, Violins..., click R, press Record and play (a MIDI keyboard, or \"Show keyboard\" with the computer keys). 2. Sing it: record your voice singing or humming the tune, right-click the recording > \"Turn my singing into notes (melody on flute, sax...)\", choose the instrument and press \"Make the melody\": the notes go onto a new Melody track. Keep the notes in the song's key and Line up (Eighths) tidy it. 3. Let the band's melody player do it (see the next question).\nFix notes in the piano roll: double-click the clip.", "Band" },
+            { "Can the band have a sax or flute that plays between my lines?", "melody player lead sax flute violin answers fills between lines intro melody band lead",
+              "Yes: Band... > Melody row > tick \"Melody player\", choose its sound (Tenor Sax, Flute... or \"Best installed\"), then Make the band. It plays the melody in the Intro (the end of your chorus melody, from a track called Melody; without one, its own line on the chords) and short answers where the singer rests. While it answers, the piano and guitar leave those gaps to it. Ballads get long, singing answers; praise styles quicker runs. For a real sax, install \"Saxophones (MTG)\" first (Change instrument > Free SFZ instruments to download...).", "Band" },
+            { "Is there a pad, a flute or a saxophone?", "pad synth pad worship pad ambient carpet flute flutes sax saxophone tenor alto soprano baritone clarinet oboe church organ pipe organ woodwinds",
+              "Pad: built in, no download. Change instrument > Worship Pad. Presets: Warm Worship Pad, Air Pad (shimmer), Soft Strings Pad, Deep Swell, Dark Prayer Pad, Bright Praise Pad. Hold whole chords; Swell in and Fade out set how slowly chords arrive and leave. The band's organ player can play it too: Band... > Organ row > Worship Pad.\nFlute, clarinet, oboe and church pipe organ: in the orchestra download (if you already installed it, they are already there): Change instrument > Free instruments (installed) > Flute (solo), Flutes (section), Clarinet, Oboe, Church Organ (pipes, full or soft).\nSaxophones: Change instrument > \"Free SFZ instruments to download...\" > \"Saxophones (MTG)\" (110 MB): Tenor, Alto, Soprano and Baritone Sax, real recordings. Play a little harder for a brighter tone.", "Instruments" },
             { "Are there trumpets, horns, strings or a choir?", "trumpet trumpets brass horn horns trombone strings violin cello choir aahs orchestra sonatina section stabs pad",
               "Yes, in one free download: right-click a track name > Change instrument > \"Free SFZ instruments to download...\" > \"Orchestra: brass, strings and choir\" > \"Download and install\" (1.3 GB, once). Then choose on any track: Trumpets (long notes or short, punchy), French Horns, Trombones, Brass Section (stabs or long notes), String Section, String Section (pizzicato), Violins, Cellos, Choir (aahs). They are under \"Free instruments (installed)\" in the instrument lists.\nTips: brass stabs on the off-beats of a praise chorus; long strings under a ballad, held for the whole chord; play harder for a brighter, faster brass attack.", "Instruments" },
             { "How do I add an intro (or a bridge) when the song already starts at bar 1?", "intro add section insert bars room before song move later bridge outro shift push empty bars",
@@ -171,6 +178,16 @@ namespace Help
               "Ctrl+Z undoes, Ctrl+Y redoes (also the Undo and Redo buttons above the tracks). It works for notes, clips, chords, mixing and the band.", "Setup" },
             { "What are the keyboard shortcuts?", "shortcuts keys keyboard space raccourcis",
               "Space: play / stop.  R (on a track): record arm.  S: split a clip at the playhead.  Ctrl+Z / Ctrl+Y: undo / redo.  Delete: delete the selected clip.  Ctrl + mouse wheel: zoom.  Esc: close a page.  F1: this help.", "Setup" },
+            { "How do I move around the song without jumping?", "scroll move navigate touchpad jump skip wheel scrollbar defiler naviguer",
+              "Two fingers on the touchpad (or the mouse wheel) over the tracks move up and down; over the bar numbers they move left and right (or hold Shift). The view glides a little at a time. Drag the grey bar at the right or bottom to go far; a click beside it moves half a screen. While the song plays, the view waits 3 seconds after you scroll before following the playhead again. Ctrl + wheel zooms. A clip or section only moves when you drag it a little, never from a light touch.", "Setup" },
+            { "The app closed by itself or froze: what do I do?", "crash closed froze freeze stopped error report problem bug plante bloque",
+              "Open the app again: your song was saved every few seconds and is offered back. If it closed because of an error, the welcome message has \"Show the problem report\": press it, then \"Copy the report\" and send it (WhatsApp or email) to whoever helps you with the app. After a freeze, or any time, use Help > \"Report a problem...\" the same way. The report says what you were doing and where the program failed; your songs are not in it.", "Setup" },
+            { "How do I import or export a MIDI file?", "midi file mid import export notes another studio musician score notation smf",
+              "Import: \"+ Track\" > \"Import a MIDI file (.mid)...\" (or drag the .mid onto the tracks). Each part becomes a track with a sound chosen for it (change any sound in the list); the file's tempo, tempo changes, time signature, key and markers can come too. Export: Export page > \"MIDI file...\": every instrument track and the band, with the chords as a track if you like, tempo changes, time signatures, key and section names. A single clip: right-click it > \"Save this clip as a MIDI file\".", "Recording" },
+            { "How do I change the tempo or time signature part-way through?", "tempo change speed up slow down ritardando gradually time signature 3/4 2/4 6/8 bar mesure changement",
+              "Right-click the bar numbers at the bar where it should change > \"Change the tempo from bar N...\" or \"Change the time signature from bar N...\". A tempo can change at once or gradually over 1, 2, 4 or 8 bars (to slow down at the end). A time signature can last until the next change, or just 1, 2 or 4 bars and then go back (a 2/4 bar). The changes show as blue and violet tags on the ruler: click one to change or remove it. Chords, sections, the band and MIDI keep their bars; recordings stretch or stay, as you chose for the song.", "Recording" },
+            { "How do I group tracks in a folder?", "folder group tracks fold collapse many tracks small screen choir band dossier",
+              "\"+ Track\" > \"Folder (group tracks)...\" or right-click a track > Folder > \"Put it in a new folder...\". Tick the tracks (for example Alto, Tenor, Soprano) and name it (Choir). Click the folder line to shut or open it: shut, it shows where its tracks play in one thin line. Its M and S mute or solo them all. Right-click the folder line: rename, colour, move, \"Send its tracks to a new bus\" (one volume and effects for all), or remove it (the tracks stay).", "Mixing" },
             { "How do I update the app?", "update new version upgrade mise a jour",
               "Press \"Updates\" at the top. When a new version is on GitHub you are asked to install it. Your songs are kept.", "Setup" },
             { "Where are my files saved?", "files saved folder documents backup where sauvegarde dossier",
@@ -258,6 +275,11 @@ namespace Help
                 prompt.setFont (studioFont (13.0f));
                 addAndMakeVisible (prompt);
 
+                reportButton.setButtonText ("Report a problem...");
+                reportButton.setTooltip ("Makes a report of what you did and of this computer, to copy and send to whoever helps you with the app");
+                reportButton.onClick = [] { CrashReport::reportAProblem(); };
+                addAndMakeVisible (reportButton);
+
                 box.setTextToShowWhenEmpty ("Type your question here...", textDim);
                 box.setFont (studioFont (15.0f));
                 box.onTextChange = [this] { update(); };
@@ -321,7 +343,11 @@ namespace Help
             void resized() override
             {
                 auto r = getLocalBounds();
-                prompt.setBounds (r.removeFromTop (24));
+                {
+                    auto top = r.removeFromTop (24);
+                    reportButton.setBounds (top.removeFromRight (170));
+                    prompt.setBounds (top);
+                }
                 box.setBounds (r.removeFromTop (36));
                 r.removeFromTop (10);
                 list.setBounds (r.removeFromLeft (juce::jmax (320, r.getWidth() * 45 / 100)));
@@ -331,6 +357,7 @@ namespace Help
 
         private:
             juce::Label prompt;
+            juce::TextButton reportButton;
             juce::TextEditor box, answer;
             juce::ListBox list;
             std::vector<int> shown;

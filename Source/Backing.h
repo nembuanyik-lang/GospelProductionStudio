@@ -65,6 +65,11 @@ namespace Backing
         bool keepEdited = true;                         // never replace a band part you have edited
         int onlyPlayer = -1;                            // >= 0: remake only this player (the others are left as they are)
 
+        // The melody player (1.25): a sax, flute or violin in the intro and between the sung lines
+        bool lead = false;
+        juce::String leadSound;                         // an instrument id ("sfz:<file>" too); empty: the best installed
+        bool leadIntro = true, leadAnswers = true;
+
         juce::String toString() const;                  // saved with the song, so the band can be remade the same way
         static Settings fromString (const juce::String&);
         void justMyChords();                            // no runs, fills, answers, growth or drum variety

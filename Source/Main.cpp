@@ -6,6 +6,7 @@
 #include "RenderTest.h"
 #include "PluginHost.h"
 #include "BackgroundWork.h"
+#include "CrashReport.h"
 
 //==============================================================================
 class GospelProductionStudioApplication final : public juce::JUCEApplication
@@ -31,6 +32,9 @@ public:
             return;
         }
 
+        // Problem reports (1.27): written if the app ever closes because of an error
+        CrashReport::install (getApplicationVersion());
+
         // Did the app close properly last time? (Step 43: the window offers to recover)
         SongSafety::Session::appStarted (juce::SystemStats::getEnvironmentVariable ("GPS_TEST_SESSION_FILE", {}).isNotEmpty()
                                              ? juce::File (juce::SystemStats::getEnvironmentVariable ("GPS_TEST_SESSION_FILE", {}))
@@ -44,6 +48,10 @@ public:
         if (const auto ms = juce::SystemStats::getEnvironmentVariable ("GPS_TEST_CRASH_AFTER_MS", {}).getIntValue(); ms > 0)
             juce::Timer::callAfterDelay (ms, [] { std::_Exit (3); });
 
+        // For testing problem reports (1.27): GPS_TEST_FAULT_AFTER_MS=15000 makes the app fail the way a bug would
+        if (const auto ms = juce::SystemStats::getEnvironmentVariable ("GPS_TEST_FAULT_AFTER_MS", {}).getIntValue(); ms > 0)
+            juce::Timer::callAfterDelay (ms, [] { CrashReport::note ("test: failing on purpose"); volatile int* p = nullptr; *p = 1; });
+
         // For testing closing on a computer without a window manager: GPS_TEST_CLOSE_AFTER_MS=25000
         if (const auto ms = juce::SystemStats::getEnvironmentVariable ("GPS_TEST_CLOSE_AFTER_MS", {}).getIntValue(); ms > 0)
             juce::Timer::callAfterDelay (ms, [this] { systemRequestedQuit(); });
@@ -55,7 +63,15 @@ public:
         BackgroundWork::shutdown();      // stop and wait for background work before the windows and engine go
         mainWindow = nullptr;
         SongSafety::Session::appClosedNormally();
+        CrashReport::uninstall();
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+    }
+
+    // A C++ problem caught by the message loop: write it down (the app keeps going)
+    void unhandledException (const std::exception* e, const juce::String& sourceFile, int line) override
+    {
+        CrashReport::writeNow ("An unexpected problem: " + juce::String (e != nullptr ? e->what() : "unknown")
+                               + (sourceFile.isNotEmpty() ? " (" + juce::File (sourceFile).getFileName() + ":" + juce::String (line) + ")" : juce::String()));
     }
 
     //==========================================================================

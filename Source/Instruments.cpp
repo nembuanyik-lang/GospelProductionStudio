@@ -9,6 +9,7 @@ namespace Instruments
             { "grandFull",  "Grand Piano (full detail)", "Pianos", Kind::sampler,   "piano-grand-full", "" },
             { "upright",    "Upright Piano",           "Pianos",  Kind::sampler,    "piano-upright",    "" },
             { "rhodes",     "Electric Piano (Rhodes)", "Pianos",  Kind::rhodes,     "",                 "" },
+            { "pad",        "Worship Pad",             "Pads",    Kind::pad,        "",                 "" },
             { "organ",      "Gospel Organ",            "Organ",   Kind::organ,      "",                 "" },
             // Step 30: recorded guitars from the sound packs; the built-in guitar plays until they are downloaded
             { "guitar",     "Clean Electric Guitar",   "Guitar",  Kind::sampler,    "guitar-electric",  "Clean.sfz" },

@@ -1,4 +1,5 @@
 #include "Arrange.h"
+#include "TempoMap.h"
 #include "Markers.h"
 #include "ChordTrack.h"
 
@@ -8,8 +9,9 @@ static const juce::Identifier keyListId ("GPS_KEYCHANGES"), keyChangeId ("KEYCHA
 
 double beatsPerBar (te::Edit& edit, double beat)
 {
-    auto& ts = edit.tempoSequence.getTimeSigAt (edit.tempoSequence.toTime (te::BeatPosition::fromBeats (juce::jmax (0.0, beat))));
-    return juce::jmax (1, ts.numerator.get()) * 4.0 / juce::jmax (1, ts.denominator.get());
+    // 1.27: the engine's beats are the bottom number of the time signature, so a bar has 'numerator' beats
+    // (6 in 6/8). Before, this counted quarter notes (3 in 6/8) and made room for half a bar.
+    return TempoMap::beatsPerBarAt (edit, juce::jmax (0.0, beat));
 }
 
 void insertBars (te::Edit& edit, double at, int bars)

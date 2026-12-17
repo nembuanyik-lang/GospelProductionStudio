@@ -240,6 +240,7 @@ namespace Learn
                                     "Make the band", "studio", "Click \"Make the band\".", [] (const Context& c) { return c.hasBand(); }), "Band..."),
                     task ("Close the band window (click anywhere outside it) and listen.",
                           "tip:Play / Pause", "studio", "Play the song.", [] (const Context& c) { return c.studio().isPlaying(); }),
+                    read ("A melody too: tick \"Melody player\" (Melody row) and choose Tenor Sax or Flute. It plays the melody in the Intro and short answers between your sung lines. To give it your melody, sing it, right-click the recording > \"Turn my singing into notes\"."),
                     read ("Good to know: \"Just my chords\" and Level \"Simple\" both leave out fills and runs, even when their boxes are ticked. \"Full band\" brings everything back. \"The song grows\" needs at least two verses and two choruses in the Sections lane."),
                     read ("\"Remove the band\" (in the same window) takes the band parts away again. Your own clips on the tracks are never removed."),
                 } });
@@ -717,7 +718,8 @@ namespace Learn
                     read ("Instruments from elsewhere: download, unzip ALL of it into a folder that will stay, then Change instrument > \"Load an SFZ instrument...\" and choose the .sfz file."),
                     read ("Play softly and hard: good SFZ pianos have several recordings for each loudness. Volume, Tone, Release and Touch in the Instrument window work as for the built-in pianos."),
                     read ("Next time it is in the list under \"SFZ instruments (your downloads)\". For a ballad, add VSCO 2 strings on a new track (\"+ Track\" > \"SFZ instrument\") and hold long chords under the piano."),
-                    read ("Trumpets, horns, strings and choir: in the same list, \"Orchestra: brass, strings and choir\" (1.3 GB once). After it installs, choose Trumpets, Brass Section (stabs), String Section, Choir (aahs)... on any track. Play harder for brighter brass."),
+                    read ("Trumpets, horns, strings and choir: in the same list, \"Orchestra: brass, strings, choir, flutes\" (1.3 GB once). After it installs, choose Trumpets, Brass Section (stabs), String Section, Choir (aahs)... on any track. Play harder for brighter brass. The same download has Flute, Flutes, Clarinet, Oboe and a church pipe organ."),
+                    read ("Saxophones: \"Saxophones (MTG)\" in the same list (110 MB): Tenor, Alto, Soprano, Baritone. A pad needs no download: Change instrument > Worship Pad, and hold whole chords."),
                     read ("Licences: CC0 and public domain need nothing; CC BY means you name the creator in your song notes when you publish."),
                 } });
 
@@ -731,6 +733,25 @@ namespace Learn
                     read ("Lyrics shows the words of the section you are in, with the chord now and the next chord. A+ makes the words bigger."),
                     read ("Mixer: drag a fader to turn the band down, the knob to pan, M and S to mute and solo; the click volume is at the bottom. Turn the phone sideways to see every track."),
                     read ("Record: the microphone meter says Too quiet, Good level or Too loud. Aim for Good level before you record. Each marker has \"Record from here\" to sing a line again."),
+                } });
+
+                mod.lessons.push_back ({ "11.20", "Tempo changes, folders, MIDI files and problem reports",
+                    "Four tools of a professional studio: a song that speeds up or slows down, tidy folders of tracks, MIDI files to and from other musicians, and a report when something goes wrong.", 6, "practice:studio",
+                {
+                    read ("Tempo part-way: right-click the bar numbers at the bar where it changes > \"Change the tempo from bar N...\". Type the new tempo; choose \"All at once\" (a last chorus that lifts) or \"Gradually over 4 bars\" (slowing down at the end). A blue tag shows it on the ruler: click it to change or remove it."),
+                    read ("Time signature part-way: the same menu > \"Change the time signature from bar N...\". For a single 2/4 bar, choose 2/4 and \"For 1 bar, then back\". The band plays the right number of beats in each bar."),
+                    read ("Folders: \"+ Track\" > \"Folder\", tick Alto, Tenor and Soprano, name it Choir. Click the folder line to shut it: one thin line shows where the choir sings, and the screen has room for the band. M and S on the folder mute or solo all of them."),
+                    read ("MIDI files: \"+ Track\" > \"Import a MIDI file\" brings a .mid from another musician in as tracks, each with a sound you can change, and its tempo and sections if you like. Export page > \"MIDI file...\" saves your song's notes, the band and the chords for another studio or a notation program."),
+                    read ("If the app ever closes by itself: open it again, your song comes back. If it says it closed because of an error, press \"Show the problem report\" > \"Copy the report\" and send it to whoever helps you with the app. After a freeze, Help > \"Report a problem...\" does the same."),
+                } });
+
+                mod.lessons.push_back ({ "11.19", "Move around the song smoothly",
+                    "On a laptop touchpad, a light touch should move the song a little, not throw you to the other end.", 3, "practice:studio",
+                {
+                    read ("Up and down through the tracks: two fingers on the touchpad (or the mouse wheel) over the tracks or the track names. Each small movement glides a short way."),
+                    read ("Left and right through the song: the same movement over the bar numbers at the top, or hold Shift. Ctrl + wheel zooms in and out around the mouse."),
+                    read ("To go far, drag the grey bar at the right or the bottom. Clicking beside it moves half a screen, once, so a tap never runs to the end."),
+                    read ("While the song plays you can look elsewhere: the view waits 3 seconds after you scroll before it follows the playhead again."),
                 } });
 
                 mod.lessons.push_back ({ "11.17", "Repeat a section and keep a backup",

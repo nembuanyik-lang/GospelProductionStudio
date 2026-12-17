@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SmoothScroll.h"
+
 #include "Timeline.h"
 #include "Grooves.h"
 #include "RealFeel.h"
@@ -96,7 +98,8 @@ private:
     juce::ComboBox stepBox, barsBox;
     juce::Slider swingSlider;
     juce::Label swingLabel, status;
-    juce::ScrollBar hScroll { false }, vScroll { true };
+    SmoothScroll::GentleScrollBar hScroll { false }, vScroll { true };   // 1.26: no run-away paging
+    SmoothScroll::Stepper wheelSteps;
 
     static constexpr int headerWidth = 112, rulerHeight = 22, toolbarHeight = 40, footerHeight = 20;
 

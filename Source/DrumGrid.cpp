@@ -958,22 +958,24 @@ void DrumGrid::mouseUp (const juce::MouseEvent&)
 
 void DrumGrid::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
+    // 1.26: a touchpad sends many small movements; add them up so one notch is one step
+    const auto sideways = e.mods.isShiftDown() || std::abs (w.deltaX) > std::abs (w.deltaY);
+    const auto amount = std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY;
+
     if (e.mods.isCommandDown())
     {
-        cellWidth = juce::jlimit (12.0f, 60.0f, cellWidth * (w.deltaY > 0 ? 1.15f : 1.0f / 1.15f));
-    }
-    else if (e.mods.isShiftDown() || std::abs (w.deltaX) > std::abs (w.deltaY))
-    {
-        const auto d = std::abs (w.deltaX) > std::abs (w.deltaY) ? -w.deltaX : -w.deltaY;
-        scrollStep += d > 0 ? stepsPerBeat : -stepsPerBeat;
-    }
-    else if (vScroll.isVisible())
-    {
-        scrollRow += w.deltaY < 0 ? 2 : -2;
+        cellWidth = juce::jlimit (12.0f, 60.0f, cellWidth * (float) SmoothScroll::zoomFactor (w.deltaY, 1.15));
     }
     else
     {
-        scrollStep += w.deltaY < 0 ? stepsPerBeat : -stepsPerBeat;
+        const auto steps = wheelSteps.take (amount);
+        if (steps == 0)
+            return;
+
+        if (sideways || ! vScroll.isVisible())
+            scrollStep -= steps * stepsPerBeat;
+        else
+            scrollRow -= steps * 2;
     }
     updateScroll();
     repaint();

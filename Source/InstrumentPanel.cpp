@@ -3,6 +3,7 @@
 #include "SfzFiles.h"
 #include "OrganPlugin.h"
 #include "RhodesPlugin.h"
+#include "PadPlugin.h"
 #include "BassPlugin.h"
 #include "SamplerPlugin.h"
 #include "SoundLibrary.h"
@@ -341,6 +342,7 @@ namespace
             plugin = StudioEngine::getInstrumentPlugin (*track);
             organ = dynamic_cast<OrganPlugin*> (plugin.get());
             rhodes = dynamic_cast<RhodesPlugin*> (plugin.get());
+            pad = dynamic_cast<PadPlugin*> (plugin.get());
             bass = dynamic_cast<BassPlugin*> (plugin.get());
             sampler = dynamic_cast<SamplerPlugin*> (plugin.get());
 
@@ -364,6 +366,7 @@ namespace
 
             if (organ != nullptr)      buildOrgan();
             else if (rhodes != nullptr) buildRhodes();
+            else if (pad != nullptr)    buildPad();
             else if (bass != nullptr)   buildBass();
             else if (sampler != nullptr && sampler->isMySounds()) buildMySounds();
             else if (sampler != nullptr) buildSampler();
@@ -457,6 +460,14 @@ namespace
                                   "The sustain pedal works.", statusArea, juce::Justification::centredLeft, 2);
             }
 
+            if (pad != nullptr)
+            {
+                g.setColour (textDim);
+                g.setFont (studioFont (13.5f));
+                g.drawFittedText ("A soft carpet of sound for under a worship song: hold whole chords, let them swell in and fade out. "
+                                  "The sustain pedal works.", statusArea, juce::Justification::centredLeft, 2);
+            }
+
             if (bass != nullptr)
             {
                 g.setColour (textDim);
@@ -465,7 +476,7 @@ namespace
                                   "Pitch bend works for slides.", statusArea, juce::Justification::centredLeft, 2);
             }
 
-            if (plugin != nullptr && organ == nullptr && sampler == nullptr && rhodes == nullptr && bass == nullptr)
+            if (plugin != nullptr && organ == nullptr && sampler == nullptr && rhodes == nullptr && bass == nullptr && pad == nullptr)
             {
                 g.setColour (textDim);
                 g.setFont (studioFont (14.0f));
@@ -493,6 +504,8 @@ namespace
                 layoutOrgan (area);
             else if (rhodes != nullptr)
                 layoutRhodes (area);
+            else if (pad != nullptr)
+                layoutPad (area);
             else if (bass != nullptr)
                 layoutBass (area);
             else if (sampler != nullptr && sampler->isMySounds())
@@ -780,6 +793,72 @@ namespace
             slider (bass->volumeDb, -24.0, 6.0, 0.1, " dB", "Bass volume");
         }
 
+        void buildPad()
+        {
+            auto* presets = addControl (new juce::ComboBox());
+            presets->setTextWhenNothingSelected ("Preset...");
+            for (size_t i = 0; i < PadPlugin::presets().size(); ++i)
+                presets->addItem (PadPlugin::presets()[i].name, (int) i + 1);
+            presets->setText (pad->presetName.get(), juce::dontSendNotification);
+            presets->onChange = [this, presets]
+            {
+                const auto i = presets->getSelectedId() - 1;
+                if (! juce::isPositiveAndBelow (i, (int) PadPlugin::presets().size())) return;
+                pad->getUndoManager()->beginNewTransaction();
+                pad->applyPreset (PadPlugin::presets()[(size_t) i]);
+                for (auto& [sl, value] : rhodesSliders) sl->setValue (value->get(), juce::dontSendNotification);
+            };
+            presetBox = presets;
+
+            auto slider = [this, presets] (juce::CachedValue<float>& value, double lo, double hi, double step, const juce::String& suffix, const juce::String& tip)
+            {
+                auto* sl = addControl (new juce::Slider (juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight));
+                sl->setRange (lo, hi, step);
+                sl->setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
+                sl->setTextValueSuffix (suffix);
+                sl->setValue (value.get(), juce::dontSendNotification);
+                sl->setTooltip (tip);
+                sl->onDragStart = [this] { pad->getUndoManager()->beginNewTransaction(); };
+                sl->onValueChange = [this, sl, &value, presets]
+                {
+                    value = (float) sl->getValue();
+                    pad->presetName = "Custom";
+                    presets->setText ("Custom", juce::dontSendNotification);
+                };
+                rhodesSliders.push_back ({ sl, &value });
+                return sl;
+            };
+            slider (pad->brightness, 0.0, 1.0, 0.01, "", "Brightness: lower is darker and softer, higher is brighter and clearer");
+            slider (pad->warmth, 0.0, 1.0, 0.01, "", "Warmth: how wide and lush the sound is (the layers drift apart a little)");
+            slider (pad->movement, 0.0, 1.0, 0.01, "", "Movement: the sound slowly breathes and drifts; 0 is still");
+            slider (pad->air, 0.0, 1.0, 0.01, "", "Air: a soft shimmer an octave above");
+            slider (pad->attack, 0.01, 6.0, 0.01, " s", "Swell in: how slowly each chord fades in");
+            slider (pad->release, 0.1, 10.0, 0.1, " s", "Fade out: how long it rings after you let go");
+            slider (pad->space, 0.0, 1.0, 0.01, "", "Space: from close and dry to a large hall");
+            slider (pad->volumeDb, -24.0, 6.0, 0.1, " dB", "Pad volume");
+        }
+
+        void layoutPad (juce::Rectangle<int> area)
+        {
+            const char* names[] = { "Brightness", "Warmth (width)", "Movement", "Air (shimmer above)", "Swell in", "Fade out", "Space (room size)", "Volume" };
+            auto row = [&] (juce::Rectangle<int>& col, int h, const juce::String& label)
+            {
+                labels.push_back ({ col.removeFromTop (16), label });
+                auto r = col.removeFromTop (h);
+                col.removeFromTop (8);
+                return r;
+            };
+            auto left = area.removeFromLeft (area.getWidth() / 2 - 10);
+            area.removeFromLeft (20);
+            auto right = area;
+            presetBox->setBounds (row (left, 28, "Preset").withWidth (300));
+            for (size_t i = 0; i < rhodesSliders.size(); ++i)
+            {
+                auto& col = i < 4 ? left : right;
+                rhodesSliders[i].first->setBounds (row (col, 26, names[i]));
+            }
+        }
+
         void layoutBass (juce::Rectangle<int> area)
         {
             const char* names[] = { "Tone", "Pickup (neck to bridge)", "Pluck (fingers to pick)", "Slap", "Mute (palm on the strings)", "Sub (deep low end)", "Amp drive", "Punch (compressor)", "Ring length", "Volume" };
@@ -1002,6 +1081,7 @@ namespace
         OrganPlugin* organ = nullptr;
         RhodesPlugin* rhodes = nullptr;
         BassPlugin* bass = nullptr;
+        PadPlugin* pad = nullptr;
         juce::String shownName;
         std::vector<std::pair<juce::Slider*, juce::CachedValue<float>*>> rhodesSliders;
         SamplerPlugin* sampler = nullptr;

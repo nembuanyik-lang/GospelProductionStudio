@@ -1,5 +1,7 @@
 #include "Dialogs.h"
 #include "ExportPage.h"
+#include "MidiFiles.h"
+#include "CrashReport.h"
 #include "ReleasePage.h"
 #include "Mp3Encoder.h"
 #include "MasterPlugin.h"
@@ -90,7 +92,10 @@ ExportPage::ExportPage (te::Edit& e, const juce::String& title) : edit (e), song
     exportButton.setColour (juce::TextButton::textColourOffId, header);
     releaseButton.setTooltip ("Everything DistroKid, TuneCore, Boomplay, Audiomack... ask for: details, cover, lyrics, master, checked");
     releaseButton.onClick = [] { if (ReleasePage::onOpenRequest) juce::MessageManager::callAsync ([] { if (ReleasePage::onOpenRequest) ReleasePage::onOpenRequest(); }); };
-    for (auto* b : { &folderButton, &openButton, &exportButton, &stopButton, &releaseButton })
+    midiButton.setTooltip ("The notes of every instrument track, the band and the chords as a standard MIDI file (.mid), "
+                           "for another studio, a musician or a notation program. Tempo changes, time signatures, key and sections come too.");
+    midiButton.onClick = [this] { exportMidi(); };
+    for (auto* b : { &folderButton, &openButton, &exportButton, &stopButton, &releaseButton, &midiButton })
     {
         b->setWantsKeyboardFocus (false);
         addAndMakeVisible (b);
@@ -197,6 +202,7 @@ Exporter::Options ExportPage::gatherOptions() const
 void ExportPage::startExport()
 {
     const auto o = gatherOptions();
+    CrashReport::note ("export started: " + Exporter::formatName (o.format) + (o.what == Exporter::What::stems ? ", stems" : ""));
     StudioEngine::setSetting ("exportWhat", (int) o.what);
     StudioEngine::setSetting ("exportFormat", (int) o.format);
     StudioEngine::setSetting ("exportRate", rateBox.getSelectedId());
@@ -303,10 +309,48 @@ void ExportPage::resized()
     bottom.removeFromLeft (10);
     stopButton.setBounds (bottom.removeFromLeft (80));
     releaseButton.setBounds (bottom.removeFromRight (juce::jmin (270, juce::jmax (0, bottom.getWidth() - 10))));
+    bottom.removeFromRight (8);
+    midiButton.setBounds (bottom.removeFromRight (juce::jmin (110, juce::jmax (0, bottom.getWidth() - 10))));
     bottom.removeFromLeft (10);
     progressBar.setBounds (bottom.removeFromLeft (juce::jmin (300, bottom.getWidth() / 2)).reduced (0, 6));
     bottom.removeFromLeft (10);
     status.setBounds (bottom);
 
     note.setBounds (r);
+}
+
+//==============================================================================
+//  MIDI file (1.27): the notes, for another studio, a musician or a notation program
+void ExportPage::exportMidi()
+{
+    Theory::Key key;
+    if (auto* pitch = edit.pitchSequence.getNumPitches() > 0 ? edit.pitchSequence.getPitch (0) : nullptr)
+    {
+        key.tonic = pitch->getPitch() % 12;
+        key.minor = pitch->getScale() == te::Scale::minor;
+        key.flats = ! (key.tonic == 7 || key.tonic == 2 || key.tonic == 9 || key.tonic == 4 || key.tonic == 11 || key.tonic == 6) || key.minor;
+    }
+    auto dir = folder();
+    dir.createDirectory();
+    auto file = dir.getChildFile (juce::File::createLegalFileName (songTitle.isNotEmpty() ? songTitle : juce::String ("Song")) + ".mid");
+
+    juce::PopupMenu m;
+    m.addSectionHeader ("Save the song's notes as " + file.getFileName());
+    m.addItem (1, "Every instrument track, with the chords as a track");
+    m.addItem (2, "Every instrument track, without the chords");
+    m.addItem (3, "Every instrument track, muted ones too, with the chords");
+    juce::Component::SafePointer<ExportPage> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (midiButton), [safe, file, key] (int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        MidiFiles::ExportOptions o;
+        o.chordTrack = r != 2;
+        o.leaveOutMuted = r != 3;
+        o.title = safe->songTitle;
+        juce::String report;
+        const auto n = MidiFiles::exportSong (safe->edit, file, o, key, &report);
+        safe->status.setText (n > 0 ? "MIDI file saved: " + file.getFileName() + " (" + report + ")"
+                                    : (report.isNotEmpty() ? report : juce::String ("No instrument tracks with notes to save.")), juce::dontSendNotification);
+        if (n > 0) file.revealToUser();
+    });
 }

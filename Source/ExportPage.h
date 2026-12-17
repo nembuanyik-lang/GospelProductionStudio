@@ -35,7 +35,9 @@ private:
     juce::TextEditor titleEditor, artistEditor;
     juce::TextButton folderButton { "Change folder..." }, openButton { "Open folder" },
                      exportButton { "Export" }, stopButton { "Stop" },
-                     releaseButton { "Release package for distributors..." };
+                     releaseButton { "Release package for distributors..." },
+                     midiButton { "MIDI file..." };
+    void exportMidi();
     double progress = 0.0;
     juce::ProgressBar progressBar { progress };
 
