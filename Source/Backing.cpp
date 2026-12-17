@@ -8,6 +8,7 @@
 #include "RhodesPlugin.h"
 #include "BassPlugin.h"
 #include "KeyChanges.h"
+#include "SfzFiles.h"
 #include "GuitarPlugin.h"
 #include "StudioLookAndFeel.h"
 #include "Instruments.h"
@@ -1276,7 +1277,51 @@ namespace Backing
         std::vector<juce::String> ids;
         for (auto& c : Instruments::all())
             if (groups.contains (c.group)) ids.push_back (c.id);
+        // The organ plays long, held chords: your installed strings, choir and pads fit that part too (1.23)
+        if (player == organ)
+            for (auto& c : SfzFiles::installedChoices())
+            {
+                const auto n = c.name.toLowerCase();
+                if (n.contains ("pizz") || n.contains ("short") || n.contains ("stab")) continue;     // plucked or short: not for held chords
+                for (auto* word : { "string", "choir", "violin", "cello", "horn", "pad", "organ" })
+                    if (n.contains (word)) { ids.push_back ("sfz:" + c.file.getFullPathName()); break; }
+            }
         return ids;
+    }
+
+    // A sound's name for the lists: a built-in instrument, or one of your installed SFZ instruments
+    static juce::String labelFor (const juce::String& id)
+    {
+        if (id.startsWith ("sfz:"))
+        {
+            const juce::File f (id.fromFirstOccurrenceOf ("sfz:", false, false));
+            for (auto& c : SfzFiles::installedChoices())
+                if (c.file == f) return c.name + "  (installed)";
+            return f.getFileNameWithoutExtension();
+        }
+        if (auto* c = Instruments::find (id)) return soundLabel (*c);
+        return {};
+    }
+
+    // What a track plays now, in the same form ("sfz:<file>" for an SFZ instrument)
+    static juce::String currentSoundId (te::AudioTrack& track)
+    {
+        const auto id = StudioEngine::getInstrumentId (track);
+        if (id == "sfz")
+            if (auto* sp = dynamic_cast<SamplerPlugin*> (StudioEngine::getInstrumentPlugin (track)))
+                return "sfz:" + sp->getSfzFile().getFullPathName();
+        return id;
+    }
+
+    // The organ setting that suits a style: soft and warm under a ballad, full only for a shout (1.23)
+    static const char* organPresetFor (const Style& style)
+    {
+        const juce::String name (style.name);
+        const auto n = name.toLowerCase();
+        if (n.contains ("shout"))                                    return "Praise Break (Shout)";
+        if (n.contains ("ballad") || n.contains ("worship") || n.contains ("hymn") || n.contains ("12/8")) return "Soft Worship Pad";
+        if (n.contains ("shuffle") || n.contains ("soul"))           return "Gospel Classic";
+        return "Gospel Classic";
     }
 
     //==========================================================================
@@ -1551,17 +1596,32 @@ namespace Backing
             if (track == nullptr)
             {
                 const auto name = p == keys ? juce::String ("Piano") : playerName (p);
-                const auto inst = wanted.isNotEmpty() ? wanted : instrumentFor (p, style);
+                const auto inst = wanted.isNotEmpty() && ! wanted.startsWith ("sfz:") ? wanted : instrumentFor (p, style);
                 track = makeTrack ? makeTrack (p, name, juce::Colour (colours[p]), inst)
                                   : makeOwnTrack (edit, name, juce::Colour (colours[p]), inst);
                 if (track == nullptr) continue;
+                if (wanted.startsWith ("sfz:") && setSound) setSound (*track, wanted);
                 created.add (track->getName());
             }
-            else if (wanted.isNotEmpty() && setSound && StudioEngine::getInstrumentId (*track) != wanted)
+            else if (wanted.isNotEmpty() && setSound && currentSoundId (*track) != wanted)
             {
                 setSound (*track, wanted);
-                if (auto* c = Instruments::find (wanted)) newSounds.add (track->getName() + ": " + c->name);
+                newSounds.add (track->getName() + ": " + labelFor (wanted).upToFirstOccurrenceOf ("  (", false, false));
             }
+
+            // The organ still on its first setting ("Gospel Full", loud and gritty) gets one that suits the style
+            if (p == organ)
+                if (auto* op = dynamic_cast<OrganPlugin*> (StudioEngine::getInstrumentPlugin (*track)))
+                {
+                    const auto& full = OrganPlugin::presets().front();
+                    if (op->presetName.get() == full.name && op->getRegistration() == juce::String (full.registration))
+                        for (auto& pr : OrganPlugin::presets())
+                            if (juce::String (pr.name) == organPresetFor (style))
+                            {
+                                op->applyPreset (pr);
+                                if (pr.name != full.name) newSounds.add (track->getName() + ": " + pr.name);
+                            }
+                }
 
             // A part you have edited stays yours (unless you asked for this one player again)
             const auto clips = track->getClips();
@@ -1644,11 +1704,11 @@ namespace Backing
         if (p != organ)
             menu.addItem (id + 2, "Play it busier", true, s.level[p] == Settings::busy);
         juce::PopupMenu sounds;
-        const auto current = track != nullptr ? StudioEngine::getInstrumentId (*track) : juce::String();
+        const auto current = track != nullptr ? currentSoundId (*track) : juce::String();
         const auto ids = soundsFor (p);
         for (size_t i = 0; i < ids.size(); ++i)
-            if (auto* c = Instruments::find (ids[i]))
-                sounds.addItem (id + 20 + (int) i, soundLabel (*c), true, current == ids[i]);
+            if (const auto label = labelFor (ids[i]); label.isNotEmpty())
+                sounds.addItem (id + 20 + (int) i, label, true, current == ids[i]);
         menu.addSubMenu ("Change its sound", sounds);
         menu.addItem (id + 3, "Play it again (replaces your edits to it)");
         menu.addItem (id + 4, "Remove this player");
@@ -1684,8 +1744,7 @@ namespace Backing
             auto saved = savedSettings (edit);
             saved.sound[p] = ids[(size_t) (k - 20)];
             edit.state.setProperty ("gpsBandSettings", saved.toString(), nullptr);
-            auto* c = Instruments::find (ids[(size_t) (k - 20)]);
-            return playerName (p) + " now plays with " + (c != nullptr ? juce::String (c->name) : ids[(size_t) (k - 20)]) + ". The notes are the same.";
+            return playerName (p) + " now plays with " + labelFor (ids[(size_t) (k - 20)]).upToFirstOccurrenceOf ("  (", false, false) + ". The notes are the same.";
         }
         if (k == 0) s.level[p] = Settings::simple;
         if (k == 1) s.level[p] = Settings::normal;
@@ -1760,9 +1819,9 @@ namespace Backing
                     sd->addItem ("Its track's sound", 1);
                     const auto ids = soundsFor (p);
                     for (size_t i = 0; i < ids.size(); ++i)
-                        if (auto* c = Instruments::find (ids[i]))
+                        if (const auto label = labelFor (ids[i]); label.isNotEmpty())
                         {
-                            sd->addItem (soundLabel (*c), (int) i + 2);
+                            sd->addItem (label, (int) i + 2);
                             if (saved.sound[p] == ids[i]) sd->setSelectedId ((int) i + 2, juce::dontSendNotification);
                         }
                     if (sd->getSelectedId() == 0) sd->setSelectedId (1, juce::dontSendNotification);
@@ -1792,8 +1851,18 @@ namespace Backing
                 {
                     for (auto* t : { &fillsToggle, &answerToggle, &drumToggle, &growthToggle })
                         t->setToggleState (false, juce::dontSendNotification);
-                    summary.setText ("Runs, fills, answers, growth and drum variety are off. Press \"Make the band\".", juce::dontSendNotification);
+                    summary.setText ("Runs, fills, answers, growth and drum variety are off. Press \"Make the band\". \"Full band\" brings them back.", juce::dontSendNotification);
                 };
+                fullButton.setTooltip ("Back to the whole band: fills, growth, drum variety and normal levels (after \"Just my chords\" or \"Simple\")");
+                fullButton.onClick = [this]
+                {
+                    for (auto* t : { &sectionsToggle, &fillsToggle, &endingToggle, &drumToggle, &growthToggle })
+                        t->setToggleState (true, juce::dontSendNotification);
+                    for (auto& lv : levels)
+                        if (lv->getSelectedId() == 1) lv->setSelectedId (2, juce::dontSendNotification);
+                    summary.setText ("Fills, growth, drum variety and normal levels are back. Press \"Make the band\".", juce::dontSendNotification);
+                };
+                addAndMakeVisible (fullButton);
                 whereButton.setTooltip ("Choose which players play in each section, for example only piano and bass in the first verse");
                 whereButton.setComponentID ("band.where");
                 whereButton.onClick = [this] { showWhere(); };
@@ -2009,9 +2078,11 @@ namespace Backing
                 r.removeFromTop (6);
                 {
                     auto line = r.removeFromTop (26);
-                    justButton.setBounds (line.removeFromLeft (180));
-                    line.removeFromLeft (8);
-                    whereButton.setBounds (line.removeFromLeft (230));
+                    justButton.setBounds (line.removeFromLeft (130));
+                    line.removeFromLeft (6);
+                    fullButton.setBounds (line.removeFromLeft (100));
+                    line.removeFromLeft (6);
+                    whereButton.setBounds (line.removeFromLeft (190));
                 }
                 r.removeFromTop (6);
                 auto twoColumns = [&] (juce::ToggleButton& a, juce::ToggleButton* b)
@@ -2056,7 +2127,7 @@ namespace Backing
                                keepToggle { "Keep the band parts I have edited" };
             juce::Slider humanise;
             juce::TextButton makeButton { "Make the band" }, removeButton { "Remove the band" },
-                             justButton { "Just my chords" }, whereButton { "Who plays where..." };
+                             justButton { "Just my chords" }, fullButton { "Full band" }, whereButton { "Who plays where..." };
             std::vector<std::pair<juce::Rectangle<int>, juce::String>> labels;
         };
     }

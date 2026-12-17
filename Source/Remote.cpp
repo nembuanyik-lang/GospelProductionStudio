@@ -70,7 +70,7 @@ bool RemoteServer::start()
             port = p;
             listening = true;
             startThread();
-            startTimer (250);
+            startTimer (33);
             StudioEngine::setSetting ("remoteOn", 1);
             return true;
         }
@@ -88,6 +88,7 @@ void RemoteServer::stop()
     pool.removeAllJobs (true, 3000);
     listener.reset();
     stopTimer();
+    clearMeters();
 }
 
 juce::String RemoteServer::getPairingCode() const   { const juce::ScopedLock sl (lock); return pin; }
@@ -189,6 +190,19 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
     const auto path = first.fromFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf (" ", false, false);
     const auto body = text.substring (headEnd + 4);
 
+    if (path.startsWith ("/api/live"))
+    {
+        const auto token = path.fromFirstOccurrenceOf ("t=", false, false).upToFirstOccurrenceOf ("&", false, false);
+        if (tokenOk (token) && liveClients.load() < 4)
+        {
+            streamLive (*s);
+            return;
+        }
+        const juce::String no = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        s->write (no.toRawUTF8(), (int) no.getNumBytesAsUTF8());
+        return;
+    }
+
     int status = 200;
     juce::String type = "application/json";
     juce::MemoryBlock out;
@@ -209,6 +223,115 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
     s->write (head.toRawUTF8(), (int) head.getNumBytesAsUTF8());
     s->write (out.getData(), (int) out.getSize());
     s->close();
+}
+
+void RemoteServer::streamLive (juce::StreamingSocket& s)
+{
+    ++liveClients;
+    const juce::String head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\nretry: 1000\n\n";
+    bool ok = s.write (head.toRawUTF8(), (int) head.getNumBytesAsUTF8()) > 0;
+    juce::uint32 sentState = 0, sentMeters = 0;
+    auto lastWrite = juce::Time::getMillisecondCounter();
+    auto send = [&s] (const juce::String& event, const juce::String& data)
+    {
+        const auto msg = "event: " + event + "\ndata: " + data + "\n\n";
+        return s.write (msg.toRawUTF8(), (int) msg.getNumBytesAsUTF8()) > 0;
+    };
+    while (ok && listening.load() && ! threadShouldExit())
+    {
+        {
+            const juce::ScopedLock sl (lock);
+            lastSeen = juce::Time::getMillisecondCounter();
+        }
+        const auto st = stateSeq.load(), mt = meterSeq.load();
+        if (st != sentState)
+        {
+            juce::String json;
+            { const juce::ScopedLock sl (lock); json = stateJson; }
+            ok = send ("s", json);
+            sentState = st;
+            lastWrite = juce::Time::getMillisecondCounter();
+        }
+        if (ok && mt != sentMeters)
+        {
+            juce::String json;
+            { const juce::ScopedLock sl (lock); json = metersJson; }
+            ok = send ("m", json);
+            sentMeters = mt;
+            lastWrite = juce::Time::getMillisecondCounter();
+        }
+        if (ok && juce::Time::getMillisecondCounter() - lastWrite > 4000)
+        {
+            ok = s.write (": ping\n\n", 8) > 0;
+            lastWrite = juce::Time::getMillisecondCounter();
+        }
+        // A closed phone shows as readable with nothing to read
+        if (ok && s.waitUntilReady (true, 0) > 0)
+        {
+            char buf[256];
+            if (s.read (buf, sizeof (buf), false) <= 0) ok = false;
+        }
+        juce::Thread::sleep (8);
+    }
+    --liveClients;
+}
+
+void RemoteServer::clearMeters()
+{
+    for (auto& [k, m] : meters)
+        if (auto* lm = dynamic_cast<te::LevelMeterPlugin*> (m.plugin.get()))
+            lm->measurer.removeClient (*m.client);
+    meters.clear();
+    meteredEdit = nullptr;
+}
+
+float RemoteServer::readMeter (const juce::String& key, te::Plugin* plugin)
+{
+    auto* lm = dynamic_cast<te::LevelMeterPlugin*> (plugin);
+    if (lm == nullptr) return 0.0f;
+    auto it = meters.find (key);
+    if (it == meters.end() || it->second.plugin.get() != plugin)
+    {
+        if (it != meters.end())
+            if (auto* old = dynamic_cast<te::LevelMeterPlugin*> (it->second.plugin.get()))
+                old->measurer.removeClient (*it->second.client);
+        Meter m { plugin, std::make_unique<te::LevelMeasurer::Client>() };
+        lm->measurer.addClient (*m.client);
+        it = meters.insert_or_assign (key, std::move (m)).first;
+    }
+    float db = -100.0f;
+    for (int ch = 0; ch < 2; ++ch)
+        db = juce::jmax (db, it->second.client->getAndClearAudioLevel (ch).dB);
+    return juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
+}
+
+void RemoteServer::buildMeters()
+{
+    auto* edit = engine.getEdit();
+    if (edit != meteredEdit) { clearMeters(); meteredEdit = edit; }
+    auto m = obj();
+    auto* d = m.getDynamicObject();
+    if (edit != nullptr)
+    {
+        auto tracks = obj();
+        float input = 0.0f;
+        for (auto* t : te::getAudioTracks (*edit))
+        {
+            tracks.getDynamicObject()->setProperty (t->itemID.toString(), readMeter (t->itemID.toString(), t->getLevelMeterPlugin()));
+            if (! StudioEngine::isInstrumentTrack (*t) && engine.isAudioArmed (*t))
+                input = juce::jmax (input, engine.getTrackInputLevel (*t));
+        }
+        d->setProperty ("tracks", tracks);
+        d->setProperty ("in", input);
+        te::Plugin* masterMeter = nullptr;
+        for (auto* p : edit->getMasterPluginList().getPlugins())
+            if (dynamic_cast<te::LevelMeterPlugin*> (p) != nullptr) masterMeter = p;
+        d->setProperty ("master", readMeter ("master", masterMeter));
+    }
+    const auto json = toJson (m);
+    const juce::ScopedLock sl (lock);
+    metersJson = json;
+    ++meterSeq;
 }
 
 juce::String RemoteServer::commandFor (const juce::String& cmd, const juce::var& args)
@@ -275,6 +398,7 @@ juce::String RemoteServer::handle (const juce::String& method, const juce::Strin
             const juce::ScopedLock sl (lock);
             lastSeen = juce::Time::getMillisecondCounter();
         }
+        if (path == "/api/time")   return "{\"t\":" + juce::String (juce::Time::getMillisecondCounterHiRes(), 3) + "}";
         if (path == "/api/state")  { const juce::ScopedLock sl (lock); return stateJson; }
         if (path == "/api/lyrics") { const juce::ScopedLock sl (lock); return lyricsJson; }
         if (path == "/api/songs")  { const juce::ScopedLock sl (lock); return songsJson; }
@@ -364,6 +488,28 @@ void RemoteServer::execute (const juce::String& cmd, const juce::var& args)
         const int i = args.getProperty ("i", -1);
         if (i >= 0 && i < (int) sections.size()) goToBeat (sections[(size_t) i].first);
     }
+    else if (cmd == "pan")
+    {
+        if (auto* t = findTrack (args.getProperty ("id", {}).toString()))
+            if (auto* vp = t->getVolumePlugin())
+                vp->setPan (juce::jlimit (-1.0f, 1.0f, (float) (double) args.getProperty ("pan", 0.0)));
+    }
+    else if (cmd == "masterVol")
+    {
+        if (auto mv = edit->getMasterVolumePlugin())
+            mv->setVolumeDb (juce::jlimit (-60.0f, 6.0f, (float) (double) args.getProperty ("db", 0.0)));
+    }
+    else if (cmd == "recordFrom")
+    {
+        const auto list = Markers::get (*edit);
+        const int i = args.getProperty ("i", -1);
+        if (i >= 0 && i < (int) list.size())
+        {
+            if (engine.isRecording() || engine.isPlaying()) engine.stop();
+            goToBeat (list[(size_t) i].beat);
+            engine.toggleRecord();
+        }
+    }
     else if (cmd == "undo")    { edit->undo(); }
     else if (cmd == "redo")    { edit->redo(); }
     else if (cmd == "marker")
@@ -432,9 +578,66 @@ void RemoteServer::timerCallback()
 {
     // Fast while a phone is looking, slow otherwise
     const auto seen = secondsSincePhoneSeen();
-    const bool active = seen >= 0.0 && seen < 10.0;
-    if (active || ++stateCounter % 8 == 0)
+    const bool live = liveClients.load() > 0;
+    const bool active = live || (seen >= 0.0 && seen < 10.0);
+    ++stateCounter;
+    if (active || stateCounter % 30 == 0)
         buildState();
+    if (live && ++meterTick % 2 == 0)
+        buildMeters();
+    else if (! live && ! meters.empty())
+        clearMeters();
+}
+
+juce::var RemoteServer::buildSongShape (te::Edit& edit, const Song* song)
+{
+    auto& ts = edit.tempoSequence;
+    auto shape = obj();
+    auto* d = shape.getDynamicObject();
+    const auto songKey = song != nullptr ? Theory::keyFromSong (song->getKeyPitchClass(), song->isMinorKey(), song->key) : Theory::Key();
+    juce::Array<juce::var> chords;
+    for (const auto& e : ChordTrack::getEvents (edit))
+    {
+        auto c = obj();
+        c.getDynamicObject()->setProperty ("s", e.start);
+        c.getDynamicObject()->setProperty ("l", e.length);
+        c.getDynamicObject()->setProperty ("n", Theory::nameLabel (e.chord, KeyChanges::keyAt (edit, songKey, e.start)));
+        chords.add (c);
+    }
+    d->setProperty ("chords", chords);
+
+    juce::Array<juce::var> secs;
+    if (auto* arr = edit.getArrangerTrack())
+    {
+        std::vector<te::Clip*> clips (arr->getClips().begin(), arr->getClips().end());
+        std::sort (clips.begin(), clips.end(), [] (te::Clip* a, te::Clip* b) { return a->getPosition().getStart() < b->getPosition().getStart(); });
+        for (auto* c : clips)
+        {
+            auto o = obj();
+            const double sb = ts.toBeats (c->getPosition().getStart()).inBeats();
+            o.getDynamicObject()->setProperty ("name", c->getName());
+            o.getDynamicObject()->setProperty ("s", sb);
+            o.getDynamicObject()->setProperty ("e", ts.toBeats (c->getPosition().getEnd()).inBeats());
+            o.getDynamicObject()->setProperty ("bar", (int) std::round (ts.toBarsAndBeats (c->getPosition().getStart()).getTotalBars()) + 1);
+            o.getDynamicObject()->setProperty ("colour", "#" + c->getColour().toDisplayString (false));
+            secs.add (o);
+        }
+    }
+    d->setProperty ("sections", secs);
+
+    juce::Array<juce::var> marks;
+    for (const auto& m : Markers::get (edit))
+    {
+        auto o = obj();
+        o.getDynamicObject()->setProperty ("name", m.name);
+        o.getDynamicObject()->setProperty ("s", m.beat);
+        o.getDynamicObject()->setProperty ("bar", (int) std::floor (ts.toBarsAndBeats (ts.toTime (te::BeatPosition::fromBeats (m.beat))).getTotalBars() + 1.0e-6) + 1);
+        marks.add (o);
+    }
+    d->setProperty ("markers", marks);
+    d->setProperty ("lengthBeats", ts.toBeats (te::TimePosition() + edit.getLength()).inBeats());
+    d->setProperty ("lengthSec", edit.getLength().inSeconds());
+    return shape;
 }
 
 void RemoteServer::buildState()
@@ -444,19 +647,7 @@ void RemoteServer::buildState()
     auto* edit = engine.getEdit();
     const auto* song = library.find (engine.getOpenSongId());
 
-    so->setProperty ("playing", engine.isPlaying());
-    so->setProperty ("recording", engine.isRecording());
-    so->setProperty ("countingIn", engine.isInCountIn());
-    so->setProperty ("looping", engine.isLooping());
-    so->setProperty ("click", engine.isClickEnabled());
-    so->setProperty ("clickVol", engine.getClickVolume());
-    so->setProperty ("countIn", engine.getCountIn());
-    juce::Array<juce::var> ciNames;
-    for (auto& n : StudioEngine::countInNames()) ciNames.add (n);
-    so->setProperty ("countInNames", ciNames);
-    so->setProperty ("takes", engine.getNumTakes());
-
-    // Song list (on its own: only changes when songs are added)
+    // Song list
     {
         juce::Array<juce::var> list;
         for (auto& s : library.getSongs())
@@ -474,6 +665,21 @@ void RemoteServer::buildState()
         songsJson = json;
     }
 
+    // ---- The slowly changing part ("core"): pushed only when it changes
+    so->setProperty ("laptop", juce::SystemStats::getComputerName());
+    so->setProperty ("playing", engine.isPlaying());
+    so->setProperty ("recording", engine.isRecording());
+    so->setProperty ("countingIn", engine.isInCountIn());
+    so->setProperty ("looping", engine.isLooping());
+    so->setProperty ("click", engine.isClickEnabled());
+    so->setProperty ("clickVol", engine.getClickVolume());
+    so->setProperty ("countIn", engine.getCountIn());
+    juce::Array<juce::var> ciNames;
+    for (auto& n : StudioEngine::countInNames()) ciNames.add (n);
+    so->setProperty ("countInNames", ciNames);
+    so->setProperty ("takes", engine.getNumTakes());
+    so->setProperty ("recStartSec", engine.getRecordStartSeconds());
+
     if (song != nullptr)
     {
         auto s = obj();
@@ -484,7 +690,6 @@ void RemoteServer::buildState()
         s.getDynamicObject()->setProperty ("timeSignature", song->timeSignature);
         so->setProperty ("song", s);
 
-        // Lyrics, named like the Sections lane ("Verse 1", "Chorus")
         juce::Array<juce::var> lyr;
         juce::String key = song->id;
         for (size_t i = 0; i < song->sections.size(); ++i)
@@ -509,54 +714,47 @@ void RemoteServer::buildState()
         so->setProperty ("lyricsVersion", lyricsVersion);
     }
 
+    double beat = 0.0, bpm = 120.0, nowMs = juce::Time::getMillisecondCounterHiRes();
     if (edit != nullptr)
     {
         auto& ts = edit->tempoSequence;
         const auto pos = edit->getTransport().getPosition();
-        const double beat = ts.toBeats (pos).inBeats();
+        nowMs = juce::Time::getMillisecondCounterHiRes();
+        beat = ts.toBeats (pos).inBeats();
+        bpm = ts.getTempoAt (pos).getBpm();
         const auto bb = ts.toBarsAndBeats (pos);
-        so->setProperty ("bar", bb.bars + 1);
-        so->setProperty ("beat", (int) std::floor (bb.beats.inBeats() + 1.0e-6) + 1);
-        so->setProperty ("beatsPerBar", juce::jmax (1, bb.numerator));
-        so->setProperty ("seconds", pos.inSeconds());
-        so->setProperty ("bpm", ts.getTempoAt (pos).getBpm());
+        const int bpb = juce::jmax (1, bb.numerator);
 
-        // Sections
+        auto shape = buildSongShape (*edit, song);
+        // Sections and chords as the old remote expected them, too
         juce::Array<juce::var> secs;
         int current = -1;
-        if (auto* arr = edit->getArrangerTrack())
+        const auto* sl = shape.getProperty ("sections", {}).getArray();
+        for (int i = 0; sl != nullptr && i < sl->size(); ++i)
         {
-            std::vector<std::tuple<double, double, juce::String>> list;
-            for (auto* c : arr->getClips())
-                list.push_back ({ ts.toBeats (c->getPosition().getStart()).inBeats(), ts.toBeats (c->getPosition().getEnd()).inBeats(), c->getName() });
-            std::sort (list.begin(), list.end());
-            for (size_t i = 0; i < list.size(); ++i)
-            {
-                auto o = obj();
-                o.getDynamicObject()->setProperty ("name", std::get<2> (list[i]));
-                o.getDynamicObject()->setProperty ("bar", (int) std::round (ts.toBarsAndBeats (ts.toTime (te::BeatPosition::fromBeats (std::get<0> (list[i])))).getTotalBars()) + 1);
-                secs.add (o);
-                if (beat >= std::get<0> (list[i]) - 1.0e-6 && beat < std::get<1> (list[i]) - 1.0e-6) current = (int) i;
-            }
+            const auto& sec = sl->getReference (i);
+            if (beat >= (double) sec.getProperty ("s", 0.0) - 1.0e-6 && beat < (double) sec.getProperty ("e", 0.0) - 1.0e-6) current = i;
         }
-        so->setProperty ("sections", secs);
+        for (const auto& k : { "chords", "sections", "markers", "lengthBeats", "lengthSec" })
+            so->setProperty (k, shape.getProperty (k, {}));
         so->setProperty ("section", current);
 
-        // Chords: now and next, named in the key sounding there
         const auto events = ChordTrack::getEvents (*edit);
-        const auto songKey = song != nullptr ? Theory::keyFromSong (song->getKeyPitchClass(), song->isMinorKey(), song->key) : Theory::Key();
         const int idx = ChordTrack::indexAt (events, beat);
-        if (idx >= 0)
-            so->setProperty ("chord", Theory::nameLabel (events[(size_t) idx].chord, KeyChanges::keyAt (*edit, songKey, events[(size_t) idx].start)));
-        for (const auto& e : events)
-            if (e.start > beat + 1.0e-6 && (idx < 0 || e.start >= events[(size_t) idx].start + 1.0e-6))
+        const auto* chordList = shape.getProperty ("chords", {}).getArray();
+        if (idx >= 0 && chordList != nullptr && idx < chordList->size())
+            so->setProperty ("chord", chordList->getReference (idx).getProperty ("n", {}));
+        for (int i = 0; chordList != nullptr && i < chordList->size(); ++i)
+        {
+            const double cs = chordList->getReference (i).getProperty ("s", 0.0);
+            if (cs > beat + 1.0e-6 && (idx < 0 || cs >= events[(size_t) idx].start + 1.0e-6))
             {
-                so->setProperty ("nextChord", Theory::nameLabel (e.chord, KeyChanges::keyAt (*edit, songKey, e.start)));
-                so->setProperty ("beatsToNext", juce::roundToInt (std::ceil (e.start - beat - 1.0e-6)));
+                so->setProperty ("nextChord", chordList->getReference (i).getProperty ("n", {}));
+                so->setProperty ("beatsToNext", juce::roundToInt (std::ceil (cs - beat - 1.0e-6)));
                 break;
             }
+        }
 
-        // Tracks
         juce::Array<juce::var> tracks;
         auto* armedInstrument = engine.getArmedTrack();
         for (auto* t : te::getAudioTracks (*edit))
@@ -567,29 +765,72 @@ void RemoteServer::buildState()
             d->setProperty ("id", t->itemID.toString());
             d->setProperty ("name", t->getName());
             d->setProperty ("instrument", inst);
+            d->setProperty ("colour", "#" + t->getColour().toDisplayString (false));
             d->setProperty ("db", t->getVolumePlugin() != nullptr ? t->getVolumePlugin()->getVolumeDb() : 0.0f);
+            d->setProperty ("pan", t->getVolumePlugin() != nullptr ? t->getVolumePlugin()->getPan() : 0.0f);
             d->setProperty ("mute", t->isMuted (false));
             d->setProperty ("solo", t->isSolo (false));
             d->setProperty ("armed", inst ? t == armedInstrument : engine.isAudioArmed (*t));
             tracks.add (o);
         }
         so->setProperty ("tracks", tracks);
-
-        juce::Array<juce::var> marks;
-        for (const auto& m : Markers::get (*edit))
-        {
-            auto o = obj();
-            o.getDynamicObject()->setProperty ("name", m.name);
-            o.getDynamicObject()->setProperty ("bar", (int) std::floor (ts.toBarsAndBeats (ts.toTime (te::BeatPosition::fromBeats (m.beat))).getTotalBars() + 1.0e-6) + 1);
-            marks.add (o);
-        }
-        so->setProperty ("markers", marks);
+        so->setProperty ("masterDb", edit->getMasterVolumePlugin() != nullptr ? edit->getMasterVolumePlugin()->getVolumeDb() : 0.0f);
         so->setProperty ("canUndo", edit->getUndoManager().canUndo());
+        so->setProperty ("bpb", bpb);
+        so->setProperty ("bpm", bpm);
+
+        // Count-in length in beats (the phone counts it down itself)
+        const int ci = engine.getCountIn();
+        so->setProperty ("countInBeats", ci == 1 ? bpb : ci == 2 ? bpb * 2 : ci == 3 ? 1 : ci == 4 ? 2 : 0);
+
+        // What you hear comes out of the speakers a little after the engine's position
+        double latMs = 0.0;
+        if (auto* dev = engine.getAudioDeviceManager().getCurrentAudioDevice())
+            if (dev->getCurrentSampleRate() > 0)
+                latMs = 1000.0 * (dev->getOutputLatencyInSamples() + dev->getCurrentBufferSizeSamples()) / dev->getCurrentSampleRate();
+        so->setProperty ("latencyMs", latMs);
+
+        const auto core = toJson (state);
+
+        // ---- The timing part: the phone's clock runs from these
+        so->setProperty ("t", nowMs);
+        so->setProperty ("beatPos", beat);
+        so->setProperty ("bar", bb.bars + 1);
+        so->setProperty ("barStart", beat - bb.beats.inBeats());
+        so->setProperty ("beat", (int) std::floor (bb.beats.inBeats() + 1.0e-6) + 1);
+        so->setProperty ("beatsPerBar", bpb);
+        so->setProperty ("seconds", pos.inSeconds());
+
+        // Push when something changed, the position jumped, the count-in started, or once a second
+        const bool playing = engine.isPlaying();
+        const double predicted = lastBeat + (lastPlaying ? (nowMs - lastT) / 60000.0 * lastBpm : 0.0);
+        const bool jumped = std::abs (predicted - beat) > (playing ? 0.06 : 0.001);
+        const bool counting = engine.isInCountIn();
+        if (counting && ! wasCountingIn) countInStartMs = nowMs;
+        wasCountingIn = counting;
+        so->setProperty ("countInStartT", countInStartMs);
+        if (core != lastCore || jumped || nowMs - lastPushMs > 1000.0)
+        {
+            lastCore = core;
+            lastPushMs = nowMs;
+            lastBeat = beat; lastBpm = bpm; lastT = nowMs; lastPlaying = playing;
+            const auto json = toJson (state);
+            const juce::ScopedLock sl2 (lock);
+            stateJson = json;
+            ++stateSeq;
+        }
+        return;
     }
 
+    so->setProperty ("t", nowMs);
     const auto json = toJson (state);
-    const juce::ScopedLock sl (lock);
-    stateJson = json;
+    if (json != lastCore)
+    {
+        lastCore = json;
+        const juce::ScopedLock sl (lock);
+        stateJson = json;
+        ++stateSeq;
+    }
 }
 
 //==============================================================================

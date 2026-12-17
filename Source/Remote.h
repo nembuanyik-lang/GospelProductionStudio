@@ -5,6 +5,7 @@
 
 class StudioEngine;
 class SongLibrary;
+struct Song;
 namespace te = tracktion;
 
 //==============================================================================
@@ -46,7 +47,10 @@ private:
     void run() override;
     void timerCallback() override;
     void serve (std::unique_ptr<juce::StreamingSocket>);
+    void streamLive (juce::StreamingSocket&);        // the live connection: changes pushed as they happen
     void buildState();
+    void buildMeters();
+    juce::var buildSongShape (te::Edit&, const Song*);  // chords, sections, length: what the phone's own clock needs
     void execute (const juce::String& cmd, const juce::var& args);
     te::AudioTrack* findTrack (const juce::String& id) const;
     bool tokenOk (const juce::String& token) const;
@@ -55,7 +59,19 @@ private:
     StudioEngine& engine;
     SongLibrary& library;
     std::unique_ptr<juce::StreamingSocket> listener;
-    juce::ThreadPool pool { 4 };
+    juce::ThreadPool pool { 10 };
+    std::atomic<int> liveClients { 0 };
+    std::atomic<juce::uint32> stateSeq { 0 }, meterSeq { 0 };
+    juce::String metersJson { "{}" }, lastCore;
+    double lastPushMs = 0.0, lastBeat = 0.0, lastBpm = 120.0, lastT = 0.0;
+    bool lastPlaying = false, wasCountingIn = false;
+    double countInStartMs = 0.0;
+    int meterTick = 0;
+    struct Meter { te::Plugin::Ptr plugin; std::unique_ptr<te::LevelMeasurer::Client> client; };
+    std::map<juce::String, Meter> meters;
+    te::Edit* meteredEdit = nullptr;
+    void clearMeters();
+    float readMeter (const juce::String& key, te::Plugin* levelMeter);
     std::atomic<bool> listening { false };
     std::shared_ptr<std::atomic<bool>> life = std::make_shared<std::atomic<bool>> (true);
     int port = 0;

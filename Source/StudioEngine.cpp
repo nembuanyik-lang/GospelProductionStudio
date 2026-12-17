@@ -707,6 +707,13 @@ juce::String StudioEngine::describeInstrument (te::AudioTrack& track)
 
 void StudioEngine::setInstrument (te::AudioTrack& track, const juce::String& instrumentId)
 {
+    // "sfz:<file>": one of your installed SFZ instruments (the band's organ player can use strings or choir, 1.23)
+    if (instrumentId.startsWith ("sfz:"))
+    {
+        const juce::File f (instrumentId.fromFirstOccurrenceOf ("sfz:", false, false));
+        if (f.existsAsFile()) setSfzInstrument (track, f);
+        return;
+    }
     const auto* choice = Instruments::find (instrumentId);
     if (choice == nullptr || edit == nullptr)
         return;

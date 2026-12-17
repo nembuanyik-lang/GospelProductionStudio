@@ -28,6 +28,24 @@ namespace
         f.a1 = (float) (-2.0 * c / a0); f.a2 = (float) ((1.0 - alpha) / a0);
     }
 
+    void setPeak (auto& f, double sr, double hz, double q, double gainDb)
+    {
+        const auto A = std::pow (10.0, gainDb / 40.0), w = 2.0 * juce::MathConstants<double>::pi * hz / sr;
+        const auto alpha = std::sin (w) / (2.0 * q), c = std::cos (w), a0 = 1.0 + alpha / A;
+        f.b0 = (float) ((1.0 + alpha * A) / a0); f.b1 = (float) (-2.0 * c / a0); f.b2 = (float) ((1.0 - alpha * A) / a0);
+        f.a1 = (float) (-2.0 * c / a0); f.a2 = (float) ((1.0 - alpha / A) / a0);
+    }
+
+    // Hammond tonewheel tuning: a 20 rev/s motor and twelve gear pairs, so every note is a hair off equal
+    // tuning; the drawbars of one key beat slowly against each other, and that is the organ's shimmer
+    constexpr double gearRatio[12] = { 85.0 / 104, 71.0 / 82, 67.0 / 73, 105.0 / 108, 103.0 / 100, 84.0 / 77,
+                                       74.0 / 64, 98.0 / 80, 96.0 / 74, 88.0 / 64, 67.0 / 46, 108.0 / 70 };
+    double wheelHz (int midiNote)
+    {
+        const int octave = (midiNote - 24) / 12;
+        return 20.0 * gearRatio[midiNote % 12] * 2.0 * std::pow (2.0, octave);
+    }
+
     float readDelay (const std::vector<float>& buf, int write, float delaySamples)
     {
         const auto size = (int) buf.size();
@@ -84,6 +102,12 @@ OrganPlugin::OrganPlugin (te::PluginCreationInfo info)
         sine[(size_t) i] = (float) ((std::sin (x) + 0.018 * std::sin (2.0 * x) + 0.012 * std::sin (3.0 * x)) / 1.02);
     }
 
+    rich.resize (sineSize + 1);
+    for (int i = 0; i <= sineSize; ++i)
+    {
+        const auto x = 2.0 * juce::MathConstants<double>::pi * i / sineSize;
+        rich[(size_t) i] = (float) ((std::sin (x) + 0.05 * std::sin (2.0 * x) + 0.09 * std::sin (3.0 * x) + 0.025 * std::sin (5.0 * x)) / 1.1);
+    }
     for (auto& g : barGain) g = 0.0f;
     refreshSettings();
 }
@@ -156,8 +180,27 @@ void OrganPlugin::initialise (const te::PluginInitialisationInfo& info)
 {
     sampleRate = info.sampleRate;
 
+    juce::Random fixed (1955);      // the same small differences between wheels every time
     for (int p = 0; p < 128; ++p)
-        phaseInc[(size_t) p] = 440.0 * std::pow (2.0, (p - 69) / 12.0) / sampleRate;
+    {
+        const bool onGenerator = p >= lowestWheel && p <= highestWheel;
+        phaseInc[(size_t) p] = (onGenerator ? wheelHz (p) : 440.0 * std::pow (2.0, (p - 69) / 12.0)) / sampleRate;
+        // Each wheel's pickup is a little stronger or weaker (+-0.7 dB); the top wheels pass through filters (softer)
+        const auto spread = std::pow (10.0, (fixed.nextFloat() * 1.4f - 0.7f) / 20.0f);
+        const auto top = p > 84 ? std::pow (10.0f, -4.5f * (float) (p - 84) / (float) (highestWheel - 84) / 20.0f) : 1.0f;
+        wheelGain[(size_t) p] = spread * top;
+        // The lowest octave's wheels have a fuller, less pure wave
+        wheelRich[(size_t) p] = p < 36 ? 0.6f : p < 48 ? 0.25f : 0.08f;
+        // Wheels are built in pairs, four octaves apart, in one compartment
+        partner[(size_t) p] = p + 48 <= highestWheel ? p + 48 : (p - 48 >= lowestWheel ? p - 48 : -1);
+    }
+    // The cabinet: the horn driver peaks around 1.8 kHz and falls away above 7 kHz; the drum has a warm body
+    setPeak (hornPeak, sampleRate, 1800.0, 1.2, 3.0);
+    setLowPass (hornTop, sampleRate, 7500.0);
+    setPeak (drumBody, sampleRate, 90.0, 0.9, 2.5);
+    roomL.assign ((size_t) (sampleRate * 0.04) + 4, 0.0f);
+    roomR.assign ((size_t) (sampleRate * 0.04) + 4, 0.0f);
+    roomWrite = 0;
 
     vibBuffer.assign ((size_t) (sampleRate * 0.01) + 4, 0.0f);
     hornBuffer.assign ((size_t) (sampleRate * 0.01) + 4, 0.0f);
@@ -318,10 +361,25 @@ void OrganPlugin::renderBlock (float* outL, float* outR, int num)
     const auto drumRamp = 1.0 - std::exp (-1.0 / (3.0 * sampleRate));   // the heavy drum takes several seconds
     const auto gainOut = aGain.load() * 0.16f;
 
+    bool anyKey = false;
+    for (auto& k : keys) anyKey = anyKey || k.active;
+
     for (int i = 0; i < num; ++i)
     {
         float s = 0.0f;
         float clickSum = 0.0f;
+
+        // Every wheel's voice this sample: its own wave and strength
+        if (anyKey)
+            for (int w = lowestWheel; w <= highestWheel; ++w)
+            {
+                const auto ph = phase[(size_t) w] * sineSize;
+                const auto idx = (int) ph;
+                const auto frac = (float) (ph - idx);
+                const auto a = sine[(size_t) idx] + (sine[(size_t) idx + 1] - sine[(size_t) idx]) * frac;
+                const auto b = rich[(size_t) idx] + (rich[(size_t) idx + 1] - rich[(size_t) idx]) * frac;
+                wheelOut[(size_t) w] = wheelGain[(size_t) w] * (a + (b - a) * wheelRich[(size_t) w]);
+            }
 
         for (auto& k : keys)
         {
@@ -345,10 +403,10 @@ void OrganPlugin::renderBlock (float* outL, float* outR, int num)
                     continue;
                 }
                 if (gains[d] <= 0.0f) continue;
-                const auto ph = phase[(size_t) k.wheels[d]] * sineSize;
-                const auto idx = (int) ph;
-                const auto frac = (float) (ph - idx);
-                v += gains[d] * (sine[(size_t) idx] + (sine[(size_t) idx + 1] - sine[(size_t) idx]) * frac);
+                const auto w = k.wheels[d];
+                v += gains[d] * wheelOut[(size_t) w];
+                // A trace of the compartment partner leaks in (about -40 dB): the real organ's faint "air"
+                if (const auto pw = partner[(size_t) w]; pw >= 0) v += gains[d] * 0.01f * wheelOut[(size_t) pw];
             }
 
             if (percOnNow && k.percEnv > 0.0001f)
@@ -422,8 +480,8 @@ void OrganPlugin::renderBlock (float* outL, float* outR, int num)
             if (hornAngle >= 1.0) hornAngle -= 1.0;
             if (drumAngle >= 1.0) drumAngle -= 1.0;
 
-            const auto low = lowSplit2.process (lowSplit.process (s));
-            const auto high = highSplit2.process (highSplit.process (s));
+            const auto low = drumBody.process (lowSplit2.process (lowSplit.process (s)));
+            const auto high = hornTop.process (hornPeak.process (highSplit2.process (highSplit.process (s))));
 
             hornBuffer[(size_t) rotorWrite] = high;
             drumBuffer[(size_t) rotorWrite] = low;
@@ -447,6 +505,20 @@ void OrganPlugin::renderBlock (float* outL, float* outR, int num)
             rotorWrite = (rotorWrite + 1) % (int) hornBuffer.size();
             l = (hornL + drumL) * 1.15f;
             r = (hornR + drumR) * 1.15f;
+        }
+
+        // The room around the cabinet: a few early reflections, crossed between the two microphones
+        {
+            roomL[(size_t) roomWrite] = l;
+            roomR[(size_t) roomWrite] = r;
+            const auto msToS = sr * 0.001f;
+            const auto eL = 0.16f * readDelay (roomR, roomWrite, 7.3f * msToS) + 0.11f * readDelay (roomL, roomWrite, 13.1f * msToS)
+                          + 0.08f * readDelay (roomR, roomWrite, 19.7f * msToS) + 0.05f * readDelay (roomL, roomWrite, 29.3f * msToS);
+            const auto eR = 0.16f * readDelay (roomL, roomWrite, 8.9f * msToS) + 0.11f * readDelay (roomR, roomWrite, 14.7f * msToS)
+                          + 0.08f * readDelay (roomL, roomWrite, 22.1f * msToS) + 0.05f * readDelay (roomR, roomWrite, 31.9f * msToS);
+            roomWrite = (roomWrite + 1) % (int) roomL.size();
+            l = (l + eL) * 0.87f;
+            r = (r + eR) * 0.87f;
         }
 
         outL[i] += l * gainOut;

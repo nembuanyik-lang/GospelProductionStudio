@@ -3,336 +3,671 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#15161b">
+<meta name="theme-color" content="#121318">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.png">
 <title>Studio Remote</title>
 <style>
-:root{--bg:#15161b;--card:#1f2128;--card2:#272a33;--line:#33363f;--text:#eceae4;--dim:#9a9ca5;--gold:#d8ad4e;--red:#e0503c;--green:#5fc77a}
+:root{--bg:#121318;--card:#1b1d24;--btn:#1f2129;--card2:#262934;--line:#2a2d36;--text:#eeece6;--dim:#a3a5ae;--faint:#8c8f99;--gold:#e0b04f;--goldt:#f0c467;--golddk:#241f14;--red:#ef5b47;--green:#5fc77a;--blue:#5b9be0;--num:"Space Grotesk","SF Pro Display","Segoe UI",Roboto,system-ui,sans-serif;--lsize:24px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;height:100%}
-body{display:flex;flex-direction:column;user-select:none;-webkit-user-select:none}
-header{padding:10px 14px 6px;display:flex;align-items:center;gap:10px}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overscroll-behavior:none}
+body{display:flex;flex-direction:column;user-select:none;-webkit-user-select:none;padding-top:env(safe-area-inset-top)}
+button{font-family:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-action:manipulation}
+svg{display:block}
+.tabs{flex:1;min-height:0;position:relative}
+.tab{position:absolute;inset:0;display:none;flex-direction:column;overflow:hidden}
+.tab.on{display:flex}
+.scroll{overflow-y:auto;-webkit-overflow-scrolling:touch}
+header{padding:14px 18px 10px;display:flex;align-items:center;gap:12px;flex:none}
 header .t{flex:1;min-width:0}
-header h1{font-size:17px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-header .sub{font-size:12px;color:var(--gold)}
-.dot{width:10px;height:10px;border-radius:50%;background:var(--red);flex:none}
-.dot.on{background:var(--green)}
-main{flex:1;overflow-y:auto;padding:6px 12px 90px}
-nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#101115;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
-nav button{flex:1;background:none;border:0;color:var(--dim);font-size:12px;padding:9px 0 10px;font-weight:600}
-nav button .i{display:block;font-size:20px;line-height:22px}
-nav button.on{color:var(--gold)}
-.tab{display:none}.tab.on{display:block}
-.card{background:var(--card);border-radius:12px;padding:12px;margin-bottom:10px}
-.pos{display:flex;justify-content:space-between;align-items:baseline}
-.pos .bb{font-size:34px;font-weight:700;font-variant-numeric:tabular-nums}
-.pos .sec{font-size:18px;color:var(--gold);font-weight:700;text-align:right}
-.chords{display:flex;align-items:flex-end;gap:14px;margin-top:6px}
-.now{font-size:64px;font-weight:800;line-height:1;letter-spacing:-1px}
-.next{color:var(--dim);font-size:15px;padding-bottom:6px}
-.next b{color:var(--text);font-size:28px;display:block}
-.beats{display:flex;gap:6px;margin-top:10px}
-.beats span{flex:1;height:8px;border-radius:4px;background:var(--card2)}
-.beats span.on{background:var(--gold)}
-.transport{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
-.btn{background:var(--card2);color:var(--text);border:0;border-radius:12px;font-size:15px;font-weight:700;padding:14px 6px;min-height:52px}
-.btn:active{filter:brightness(1.3)}
-.btn.big{font-size:26px;padding:10px 0}
-.btn.gold{background:var(--gold);color:#15161b}
-.btn.rec{color:var(--red)}
-.btn.rec.on{background:var(--red);color:#fff}
-.btn.on{outline:2px solid var(--gold)}
-.row{display:flex;gap:8px;margin-top:8px}
-.row .btn{flex:1}
+.title{font-family:var(--num);font-size:20px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:12.5px;color:var(--dim);margin-top:2px}
+.pill{display:flex;align-items:center;gap:6px;border-radius:999px;padding:6px 10px;font-size:12px;font-weight:600;background:#1b2a20;color:#7ad693;flex:none}
+.pill i{width:7px;height:7px;border-radius:50%;background:var(--green)}
+.pill.off{background:#2e1a18;color:#ef8a7a}.pill.off i{background:var(--red)}
+.card{background:var(--card);border-radius:18px;margin:0 14px 12px;padding:14px 16px}
+.lbl{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--dim);font-weight:600}
+.big{font-family:var(--num);font-weight:700;font-variant-numeric:tabular-nums}
+.row{display:flex;align-items:center}
+.beats{display:flex;gap:6px;margin-top:14px}
+.beats span{flex:1;height:6px;border-radius:3px;background:#2a2d36;transition:background .05s}
+.beats span.past{background:#4b4f5c}.beats span.on{background:var(--gold)}
+.badge{display:inline-block;background:#3a2f17;color:var(--goldt);font-weight:700;font-size:13px;border-radius:8px;padding:5px 10px;max-width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chords{display:flex;gap:8px;margin-top:12px}
+.ch{border-radius:14px;padding:10px 12px;min-width:0;position:relative;overflow:hidden}
+.ch .k{font-size:11px;font-weight:700;color:var(--faint);white-space:nowrap}
+.ch .n{font-family:var(--num);font-weight:700;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:clip}
+.ch.now{flex:1.7;background:var(--gold);color:#15161b}.ch.now .k{color:#15161b;opacity:.65}.ch.now .n{font-size:56px;line-height:1;letter-spacing:-1px}
+.ch.now .prog{position:absolute;left:0;bottom:0;height:5px;background:#15161b;opacity:.35}
+.ch.nx{flex:1.15;background:var(--card2)}.ch.nx .k{color:var(--dim)}.ch.nx .n{font-size:38px}
+.ch.later{flex:.85;background:#20222b;color:#b9bbc3}.ch.later .n{font-size:28px;line-height:1.4}
+.strip{position:relative;display:flex;gap:3px;height:12px;margin-top:14px}
+.strip div{border-radius:3px;min-width:3px}
+.strip .ph{position:absolute;top:-4px;width:3px;height:20px;background:var(--text);border-radius:2px;pointer-events:none}
+.striplbl{display:flex;gap:3px;margin-top:6px;font-size:10.5px;color:var(--faint);font-weight:600}
+.striplbl span{overflow:hidden;white-space:nowrap;text-overflow:clip;min-width:3px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
-.chip{background:var(--card2);border:0;color:var(--text);border-radius:18px;padding:9px 13px;font-size:14px;font-weight:600}
-.chip.on{background:var(--gold);color:#15161b}
-h2{font-size:13px;color:var(--dim);text-transform:uppercase;letter-spacing:.5px;margin:4px 2px 8px}
-.lyr{white-space:pre-wrap;font-size:var(--lsize,20px);line-height:1.45}
-.lsec{border-left:4px solid transparent;padding:8px 10px;margin-bottom:8px;border-radius:6px;opacity:.55}
-.lsec.on{border-color:var(--gold);background:var(--card);opacity:1}
-.lsec .n{font-size:13px;color:var(--gold);font-weight:700;margin-bottom:2px}
-.lbar{position:sticky;top:-6px;background:var(--bg);padding:6px 0 8px;display:flex;align-items:center;gap:10px;z-index:2}
-.lbar .now{font-size:40px}
-.lbar .sp{flex:1}
-.small{background:var(--card2);border:0;color:var(--text);border-radius:8px;font-size:16px;font-weight:700;width:40px;height:36px}
-.track{display:flex;align-items:center;gap:8px;padding:10px 4px;border-bottom:1px solid var(--line)}
-.track:last-child{border:0}
-.track .nm{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.track .k{font-size:11px;color:var(--dim)}
-.ms{width:38px;height:36px;border:0;border-radius:8px;background:var(--card2);color:var(--text);font-weight:800}
-.ms.m.on{background:#c98a2b;color:#15161b}.ms.s.on{background:#4e8fd8;color:#15161b}
-.mix{padding:6px 4px 12px;border-bottom:1px solid var(--line)}
-.mix .top{display:flex;align-items:center;gap:8px;margin-bottom:6px}
-.mix .db{font-size:12px;color:var(--dim);width:58px;text-align:right;font-variant-numeric:tabular-nums}
-input[type=range]{width:100%;height:32px;accent-color:var(--gold)}
-.arm{width:30px;height:30px;border-radius:50%;border:2px solid var(--dim);flex:none}
-.arm.on{background:var(--red);border-color:var(--red)}
-.mk{display:flex;align-items:center;gap:8px;padding:8px 2px;border-bottom:1px solid var(--line)}
-.mk span{flex:1}
-.song{padding:12px 6px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
-.song .nm{flex:1;font-weight:600}
-.song .k{font-size:12px;color:var(--dim)}
-.song.on .nm{color:var(--gold)}
-select{background:var(--card2);color:var(--text);border:0;border-radius:8px;padding:8px;font-size:15px}
-.note{color:var(--dim);font-size:13px;line-height:1.4}
+.chip{height:38px;border-radius:19px;background:var(--btn);font-size:13.5px;font-weight:600;padding:0 13px}
+.chip small{color:var(--faint);font-size:12px;margin-left:3px}
+.chip.on{background:var(--gold);color:#15161b;font-weight:700}.chip.on small{color:#15161b;opacity:.65}
+.transport{display:flex;align-items:center;justify-content:space-between;padding:0 22px;flex:none}
+.rb{border-radius:50%;background:var(--btn);display:flex;align-items:center;justify-content:center}
+.rb:active,.tg:active,.chip:active{filter:brightness(1.35)}
+.play{width:84px;height:84px;background:var(--gold);color:#15161b;box-shadow:0 8px 24px rgba(224,176,79,.25)}
+.recb{width:52px;height:52px;border:2px solid var(--red)}
+.recb i{width:20px;height:20px;border-radius:50%;background:var(--red)}
+.recb.on{background:var(--red)}.recb.on i{background:#fff}
+.toggles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:16px 14px 12px;flex:none}
+.tg{height:48px;border-radius:12px;background:var(--btn);font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:7px;border:1.5px solid transparent}
+.tg.on{border-color:var(--gold);background:var(--golddk);color:var(--goldt)}
+nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:#0f1014;border-top:1px solid #23252d;padding:8px 4px calc(10px + env(safe-area-inset-bottom));flex:none}
+nav button{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11px;font-weight:600;color:var(--faint);padding:4px 0}
+nav button.on{color:var(--gold)}
+/* Lyrics */
+.lhead{display:flex;align-items:center;gap:10px;margin:0 14px;background:var(--card);border-radius:16px;padding:10px 12px;flex:none}
+.lnow{background:var(--gold);color:#15161b;border-radius:10px;padding:4px 12px;font-family:var(--num);font-size:30px;font-weight:700;line-height:1.15;min-width:52px;text-align:center}
+.sq{width:40px;height:40px;border-radius:10px;background:var(--card2);font-weight:700}
+.lyrics{flex:1;padding:16px 18px 10px}
+.ls{padding:12px 14px;border-radius:16px;margin-bottom:10px;border:1.5px solid transparent;opacity:.62;transition:opacity .2s}
+.ls .n{font-size:12px;font-weight:700;color:var(--dim);letter-spacing:.5px;text-transform:uppercase}
+.ls .w{font-size:calc(var(--lsize) * .8);line-height:1.5;margin-top:4px;white-space:pre-wrap}
+.ls.on{opacity:1;background:var(--card);border-color:#4a3d1d}
+.ls.on .n{color:var(--goldt);font-weight:800}
+.ls.on .w{font-size:var(--lsize);font-weight:600}
+.minit{display:flex;align-items:center;justify-content:center;gap:18px;padding:10px 0;flex:none}
+/* Record */
+.rchips{display:flex;gap:8px;overflow-x:auto;padding:0 14px 2px;scrollbar-width:none;flex:none}
+.rchips::-webkit-scrollbar{display:none}
+.rchip{flex:none;height:44px;border-radius:12px;padding:0 14px;background:var(--btn);color:#c9cad0;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px;border:1.5px solid transparent}
+.rchip .c{width:4px;height:20px;border-radius:2px}
+.rchip.on{background:#2a1c1a;border-color:var(--red);color:var(--text)}
+.rchip.on::after{content:"";width:9px;height:9px;border-radius:50%;background:var(--red)}
+.hist{display:flex;align-items:flex-end;gap:3px;height:64px;margin-top:10px}
+.hist div{flex:1;border-radius:2px;background:var(--green);min-height:2px}
+.hbar{position:relative;height:10px;background:#2a2d36;border-radius:5px;margin-top:10px;overflow:hidden}
+.hbar .f{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,var(--green) 0%,var(--green) 70%,var(--gold) 90%,var(--red) 100%);background-size:calc(100vw - 60px) 100%}
+.hbar .aim{position:absolute;top:0;bottom:0;width:2px;background:var(--text);left:86%}
+.zones{display:flex;justify-content:space-between;font-size:11px;color:var(--faint);margin-top:5px}
+.rmid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:230px}
+.rtime{font-size:40px;color:var(--text)}.rtime.on{color:var(--red)}
+.bigrec{width:108px;height:108px;border-radius:50%;border:4px solid var(--red);background:#2a1c1a;display:flex;align-items:center;justify-content:center}
+.bigrec i{width:44px;height:44px;border-radius:50%;background:var(--red);transition:all .15s}
+.bigrec.on{box-shadow:0 0 0 10px rgba(239,91,71,.14)}.bigrec.on i{width:34px;height:34px;border-radius:7px}
+.side{width:56px;height:56px}
+.cap{display:flex;gap:26px;font-size:11px;color:var(--dim);font-weight:600}.cap span{text-align:center}
+.mk{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+.mk:last-child{border:0}
+.mk .tx{flex:1;font-size:14px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mk .tx span{color:var(--faint);font-weight:500}
+.sbtn{height:34px;border-radius:9px;background:var(--card2);font-weight:700;font-size:13px;padding:0 12px;flex:none}
+.sbtn.g{color:var(--goldt)}
+select{background:var(--card2);color:var(--text);border:0;border-radius:9px;height:34px;padding:0 10px;font-size:13px;font-weight:600;font-family:inherit}
+/* Mixer */
+.strips{flex:1;display:flex;gap:8px;padding:0 14px;overflow-x:auto;min-height:0;scrollbar-width:none}
+.strips::-webkit-scrollbar{display:none}
+.st{flex:none;width:78px;background:var(--card);border-radius:14px;padding:0 0 10px;display:flex;flex-direction:column;align-items:center;overflow:hidden}
+.st .top{width:100%;height:4px;flex:none}
+.st .nm{font-size:12.5px;font-weight:700;margin-top:9px;width:68px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
+.knob{width:32px;height:32px;border-radius:50%;border:2px solid #3a3d48;margin-top:8px;position:relative;flex:none;touch-action:none}
+.knob i{position:absolute;left:13px;top:2px;width:2px;height:10px;background:var(--text);border-radius:1px;transform-origin:1px 12px}
+.st .pn{font-size:10px;color:var(--faint);margin-top:2px;flex:none;font-variant-numeric:tabular-nums}
+.fz{flex:1;display:flex;gap:10px;margin-top:10px;min-height:80px}
+.mtr{width:6px;background:#23252d;border-radius:3px;position:relative;overflow:hidden}
+.mtr i{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(0deg,var(--green) 0%,var(--green) 70%,var(--gold) 92%,var(--red) 100%);height:0}
+.fd{width:34px;position:relative;display:flex;justify-content:center;touch-action:none}
+.fd .tr{width:4px;height:100%;background:#2e313b;border-radius:2px}
+.fd .cap2{position:absolute;left:2px;width:30px;height:24px;border-radius:6px;background:#d9d7d0;box-shadow:0 2px 6px rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center}
+.fd .cap2::after{content:"";width:18px;height:2px;background:#4b4f5c}
+.st .db{font-size:12px;font-weight:600;color:#c9cad0;margin-top:8px;font-variant-numeric:tabular-nums;flex:none}
+.ms{display:flex;gap:6px;margin-top:8px;flex:none}
+.ms button{width:30px;height:30px;border-radius:8px;background:var(--card2);color:#c9cad0;font-weight:800;font-size:12px}
+.ms .m.on{background:#c98a2b;color:#15161b}.ms .s.on{background:var(--blue);color:#0d1420}
+.st.master{background:var(--golddk);border:1.5px solid #4a3d1d}
+.st.master .nm{color:var(--goldt)}
+/* Songs */
+.conn{display:flex;align-items:center;gap:12px}
+.conn .ic{width:42px;height:42px;border-radius:12px;background:#1b2a20;display:flex;align-items:center;justify-content:center;color:#7ad693;flex:none}
+.search{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:12px;padding:0 14px;height:46px;color:var(--faint);margin:0 14px 12px;flex:none}
+.search input{flex:1;background:transparent;border:0;outline:0;color:var(--text);font-size:16px;font-family:inherit}
+.songs{flex:1;padding:0 14px 10px;display:flex;flex-direction:column;gap:8px}
+.song{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:14px;padding:11px 14px;border:1.5px solid transparent;text-align:left;width:100%}
+.song.on{background:var(--golddk);border-color:#4a3d1d}
+.song .ic{width:40px;height:40px;border-radius:10px;background:var(--card2);display:flex;align-items:center;justify-content:center;flex:none}
+.song .nm{font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.song .k{font-size:12px;color:var(--dim);margin-top:2px}
+.set{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--dim)}
+input[type=range]{flex:1;accent-color:var(--gold)}
+/* Overlays */
+#count{position:fixed;inset:0;background:rgba(18,19,24,.96);display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;z-index:8}
+#count.on{display:flex}
+.ring{width:240px;height:240px;border-radius:50%;border:6px solid #2a2d36;display:flex;align-items:center;justify-content:center;font-family:var(--num);font-size:140px;font-weight:700;line-height:1}
 #pair{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;z-index:9}
-#pair input{font-size:36px;width:180px;text-align:center;letter-spacing:10px;background:var(--card);color:var(--text);border:2px solid var(--line);border-radius:12px;padding:10px;margin:16px 0}
-#pair .err{color:var(--red);min-height:20px}
-#toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--card2);padding:9px 16px;border-radius:18px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+#pair input{font-family:var(--num);font-size:40px;width:200px;text-align:center;letter-spacing:12px;background:var(--card);color:var(--text);border:2px solid var(--line);border-radius:14px;padding:12px;margin:18px 0 8px}
+#perr{color:#ef8a7a;min-height:22px;font-size:14px}
+.gbtn{height:52px;border-radius:14px;background:var(--gold);color:#15161b;font-weight:800;font-size:16px;padding:0 34px}
+#toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:#2e313b;padding:10px 18px;border-radius:20px;font-size:14px;font-weight:600;opacity:0;transition:opacity .2s;pointer-events:none;z-index:7;white-space:nowrap}
 #toast.on{opacity:1}
-.rech{font-size:15px;font-weight:700;color:var(--red);text-align:center;margin-bottom:6px;min-height:20px}
+.empty{color:var(--faint);font-size:14px;padding:6px 2px}
+@media (orientation:landscape) and (max-height:520px){
+  header{padding:8px 16px 6px}.title{font-size:16px}
+  #t-mixer .mhead{display:none}
+  .st .nm{margin-top:6px}.knob{margin-top:4px;width:28px;height:28px}.knob i{left:11px;height:8px;transform-origin:1px 10px}
+  .st{width:86px}
+  nav{padding-top:4px;padding-bottom:calc(4px + env(safe-area-inset-bottom))}nav button{flex-direction:row;justify-content:center;gap:6px}
+  .play{width:64px;height:64px}
+  #t-play{flex-direction:row}
+  #t-play .controls{width:330px;flex:none;display:flex;flex-direction:column;justify-content:center;padding-right:8px}
+  #t-play .transport{padding:0 8px}
+  #t-play .toggles{padding:14px 6px 0}
+  #t-play .card{margin-right:8px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
+
 <div id="pair">
-  <div style="font-size:22px;font-weight:800">Studio Remote</div>
-  <p class="note">Enter the 4-digit code shown on the laptop<br>(Phone remote window).</p>
+  <div class="title" style="font-size:24px">Studio Remote</div>
+  <p class="sub" style="font-size:14px;line-height:1.5;margin-top:10px">Enter the 4-digit code shown on the laptop<br>(Remote button, top of the app).</p>
+  <label for="code" class="lbl" style="margin-top:8px">Code</label>
   <input id="code" inputmode="numeric" maxlength="4" autocomplete="off">
-  <div class="err" id="perr"></div>
-  <button class="btn gold" style="width:180px" onclick="pair(document.getElementById('code').value)">Connect</button>
+  <div id="perr"></div>
+  <button class="gbtn" onclick="pair(document.getElementById('code').value)">Connect</button>
+</div>
+
+<div id="count">
+  <div class="lbl" style="color:#ef7a68;font-size:13px;letter-spacing:1.5px" id="cwhat">Recording in</div>
+  <div class="ring" id="cnum">3</div>
+  <div class="row" style="gap:12px" id="cdots"></div>
+  <div style="font-size:15px;color:#c9cad0" id="cwhere"></div>
+  <button class="tg" style="padding:0 28px;margin-top:20px" onclick="cmd('stop')">Cancel</button>
 </div>
 
 <header>
-  <span class="dot" id="dot"></span>
-  <div class="t"><h1 id="title">Studio Remote</h1><div class="sub" id="sub"></div></div>
+  <div class="t"><div class="title" id="title">Studio Remote</div><div class="sub" id="sub">Connecting…</div></div>
+  <div class="pill off" id="sync"><i></i><span>Connecting</span></div>
 </header>
 
-<main>
+<div class="tabs">
+  <!-- PLAY -->
   <section class="tab on" id="t-play">
-    <div class="card">
-      <div class="pos"><div class="bb" id="bb">1.1</div><div class="sec" id="sec"></div></div>
-      <div class="chords"><div class="now" id="ch">–</div><div class="next" id="nx"></div></div>
-      <div class="beats" id="beats"></div>
+    <div class="scroll" style="flex:1;display:flex;flex-direction:column">
+      <div class="card">
+        <div class="row" style="align-items:flex-end;justify-content:space-between">
+          <div><div class="lbl">Bar · Beat</div><div class="big" style="font-size:44px;line-height:1;margin-top:4px" id="bb">1<span style="color:#5d606b">.</span>1</div></div>
+          <div style="text-align:right"><div class="badge" id="secname">–</div><div class="sub" style="font-size:13px;margin-top:6px;font-variant-numeric:tabular-nums" id="clock">0:00</div></div>
+        </div>
+        <div class="beats" id="beats"></div>
+      </div>
+      <div class="card" style="padding:14px 0 16px">
+        <div class="row" style="justify-content:space-between;padding:0 16px"><span class="lbl">Chords</span><span class="sub" style="font-size:12px;margin:0" id="nextin"></span></div>
+        <div class="chords" style="padding:0 16px" id="chords"></div>
+        <div style="padding:0 16px">
+          <div class="strip" id="strip"></div>
+          <div class="striplbl" id="striplbl"></div>
+        </div>
+      </div>
+      <div style="margin:0 14px 12px">
+        <div class="lbl" style="margin:0 4px 8px">Jump to</div>
+        <div class="chips" id="jump"></div>
+      </div>
+      <div style="flex:1"></div>
     </div>
+    <div class="controls">
     <div class="transport">
-      <button class="btn big" onclick="cmd('start')" aria-label="Back to start">⏮</button>
-      <button class="btn big" onclick="cmd('prev')" aria-label="Previous section">⏪</button>
-      <button class="btn big gold" id="play" onclick="cmd('play')" aria-label="Play">▶</button>
-      <button class="btn big rec" id="rec" onclick="cmd('record')" aria-label="Record">●</button>
-      <button class="btn big" onclick="cmd('next')" aria-label="Next section">⏩</button>
+      <button class="rb" style="width:52px;height:52px" aria-label="Back to start" onclick="cmd('start')"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5v14"/><path d="M18 6l-9 6 9 6z"/></svg></button>
+      <button class="rb" style="width:56px;height:56px" aria-label="Previous section" onclick="cmd('prev')"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 6l-7 6 7 6z"/><path d="M20 6l-7 6 7 6z"/></svg></button>
+      <button class="rb play" aria-label="Play or stop" onclick="cmd('play')" id="playbtn"></button>
+      <button class="rb" style="width:56px;height:56px" aria-label="Next section" onclick="cmd('next')"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l7 6-7 6z"/><path d="M13 6l7 6-7 6z"/></svg></button>
+      <button class="rb recb" aria-label="Record" onclick="cmd('record')" id="recbtn"><i></i></button>
     </div>
-    <div class="row">
-      <button class="btn" id="loop" onclick="cmd('loop')">Loop</button>
-      <button class="btn" id="click" onclick="cmd('click')">Click</button>
-      <button class="btn" onclick="cmd('marker');toast('Marker dropped')">⚑ Marker</button>
+    <div class="toggles">
+      <button class="tg" id="loopbtn" onclick="cmd('loop')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>Loop</button>
+      <button class="tg" id="clickbtn" onclick="cmd('click')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l4 18H5z"/><path d="M12 15l5-8"/></svg>Click</button>
+      <button class="tg" onclick="marker()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ef5b47" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h12l-2 4 2 4H5"/></svg>Marker</button>
     </div>
-    <h2 style="margin-top:14px">Sections</h2>
-    <div class="chips" id="secs"></div>
+    </div>
   </section>
 
+  <!-- LYRICS -->
   <section class="tab" id="t-lyrics">
-    <div class="lbar">
-      <div class="now" id="lch">–</div><div class="next" id="lnx"></div><div class="sp"></div>
-      <button class="small" onclick="fontSize(-2)">A–</button><button class="small" onclick="fontSize(2)">A+</button>
+    <div class="lhead">
+      <div class="lnow" id="lnow">–</div>
+      <div style="font-size:12px;color:var(--dim);line-height:1.3;min-width:40px">next<b class="big" style="display:block;font-size:20px;color:var(--text)" id="lnext">–</b></div>
+      <div style="flex:1;text-align:right;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums"><span id="lbar">–</span><div style="margin-top:5px;height:4px;background:#2a2d36;border-radius:2px;overflow:hidden"><div id="lprog" style="width:0;height:100%;background:var(--gold)"></div></div></div>
+      <button class="sq" aria-label="Smaller words" onclick="fontSize(-2)" style="font-size:13px">A–</button>
+      <button class="sq" aria-label="Bigger words" onclick="fontSize(2)" style="font-size:17px">A+</button>
     </div>
-    <div id="lyrics"></div>
-    <div class="row">
-      <button class="btn" onclick="cmd('prev')">⏪ Section</button>
-      <button class="btn gold" id="lplay" onclick="cmd('play')">▶</button>
-      <button class="btn" onclick="cmd('next')">Section ⏩</button>
+    <div class="lyrics scroll" id="lyrics"></div>
+    <div class="minit">
+      <button class="rb" style="width:52px;height:52px" aria-label="Previous section" onclick="cmd('prev')"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 6l-7 6 7 6z"/><path d="M20 6l-7 6 7 6z"/></svg></button>
+      <button class="rb play" style="width:68px;height:68px" aria-label="Play or stop" onclick="cmd('play')" id="lplay"></button>
+      <button class="rb" style="width:52px;height:52px" aria-label="Next section" onclick="cmd('next')"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l7 6-7 6z"/><path d="M13 6l7 6-7 6z"/></svg></button>
     </div>
   </section>
 
+  <!-- RECORD -->
   <section class="tab" id="t-record">
-    <div class="card">
-      <div class="rech" id="rech"></div>
-      <div class="row" style="margin-top:0">
-        <button class="btn big rec" id="rec2" onclick="cmd('record')">● Record</button>
-        <button class="btn big" onclick="cmd('stop')">■ Stop</button>
+    <div class="scroll" style="flex:1;display:flex;flex-direction:column">
+      <div class="lbl" style="margin:2px 18px 8px">Record on</div>
+      <div class="rchips" id="arms"></div>
+      <div class="card" style="margin-top:14px">
+        <div class="row" style="justify-content:space-between"><span class="lbl">Microphone level</span><span style="font-size:12px;font-weight:700" id="lvltxt"></span></div>
+        <div class="hist" id="hist"></div>
+        <div class="hbar"><div class="f" id="lvl"></div><div class="aim"></div></div>
+        <div class="zones"><span>too quiet</span><span>aim here</span><span style="color:#ef7a68">too loud</span></div>
       </div>
-      <div class="row">
-        <button class="btn" onclick="cmd('start')">⏮ Start</button>
-        <button class="btn" onclick="cmd('marker');toast('Marker dropped')">⚑ Marker</button>
-        <button class="btn" id="undo" onclick="undoTake()">↶ Undo</button>
+      <div class="rmid">
+        <div class="big rtime" id="rtime">0:00.0</div>
+        <div class="sub" style="font-size:13px" id="rinfo"></div>
+        <div class="row" style="gap:26px;margin-top:8px">
+          <button class="rb side" aria-label="Undo" onclick="undo()"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+          <button class="bigrec" id="bigrec" aria-label="Record or stop" onclick="cmd(S.recording||S.countingIn?'stop':'record')"><i></i></button>
+          <button class="rb side" aria-label="Drop a marker" onclick="marker()"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ef5b47" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h12l-2 4 2 4H5"/></svg></button>
+        </div>
+        <div class="cap"><span style="width:56px">Undo</span><span style="width:108px" id="reccap">Record</span><span style="width:56px">Marker</span></div>
       </div>
-      <div class="row" style="align-items:center">
-        <span class="note" style="flex:1">Count-in</span>
-        <select id="countin" onchange="cmd('countIn',{i:+this.value})"></select>
+      <div class="card" style="padding:4px 14px">
+        <div id="marks"></div>
+        <div class="mk"><span class="tx" style="color:var(--dim);font-weight:500">Count-in before recording</span><select id="countin" aria-label="Count-in" onchange="cmd('countIn',{i:+this.value})"></select></div>
       </div>
     </div>
-    <h2>Record on this track</h2>
-    <div class="card" id="arms"></div>
-    <h2>Markers</h2>
-    <div class="card" id="marks"></div>
   </section>
 
+  <!-- MIXER -->
   <section class="tab" id="t-mixer">
-    <div class="card" id="mixer"></div>
-    <h2>Click (metronome)</h2>
-    <div class="card">
-      <div class="mix" style="border:0;padding-bottom:0">
-        <div class="top"><span class="nm" style="flex:1">Click volume</span><button class="ms" id="click2" onclick="cmd('click')">On</button></div>
-        <input type="range" min="0" max="100" id="clickvol" oninput="sendLater('clickVol',{v:this.value/100},'cv')">
-      </div>
+    <div class="row mhead" style="justify-content:space-between;padding:2px 18px 10px;flex:none"><span class="lbl" id="mcount">Mixer</span><span class="sub" style="font-size:12px;margin:0">Swipe for more · turn the phone for all</span></div>
+    <div class="strips" id="strips"></div>
+    <div class="card row" style="margin:12px 14px 12px;padding:10px 14px;gap:12px;flex:none">
+      <span style="font-size:13px;font-weight:700;width:58px">Click</span>
+      <input type="range" min="0" max="100" id="clickvol" aria-label="Click volume" oninput="later('clickVol',{v:this.value/100},'cv')">
+      <button class="sbtn" id="clickon" onclick="cmd('click')">On</button>
     </div>
   </section>
 
+  <!-- SONGS -->
   <section class="tab" id="t-songs">
-    <p class="note">Tap a song to open it in the Studio.</p>
-    <div class="card" id="songs"></div>
+    <div class="card conn">
+      <div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/></svg></div>
+      <div style="flex:1;min-width:0"><div style="font-size:14.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" id="laptop">Studio laptop</div><div class="sub" style="font-size:12px" id="conninfo">–</div></div>
+    </div>
+    <div class="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="find" placeholder="Find a song" aria-label="Find a song" oninput="renderSongs()"></div>
+    <div class="songs scroll" id="songs"></div>
+    <div class="card" style="margin-bottom:12px;padding:10px 14px;flex:none">
+      <div class="set"><span style="flex:none">Display timing</span><input type="range" min="-200" max="200" step="10" id="nudge" aria-label="Display timing" oninput="setNudge(this.value)"><span id="nudgev" style="width:62px;text-align:right;font-variant-numeric:tabular-nums">0 ms</span></div>
+    </div>
   </section>
-</main>
+</div>
 
-<nav>
-  <button class="on" data-t="play"><span class="i">▶</span>Play</button>
-  <button data-t="lyrics"><span class="i">♪</span>Lyrics</button>
-  <button data-t="record"><span class="i">●</span>Record</button>
-  <button data-t="mixer"><span class="i">☰</span>Mixer</button>
-  <button data-t="songs"><span class="i">♫</span>Songs</button>
+<nav id="nav">
+  <button class="on" data-t="play"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z" fill="currentColor"/></svg>Play</button>
+  <button data-t="lyrics"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 11h16"/><path d="M4 16h10"/><path d="M4 21h7"/></svg>Lyrics</button>
+  <button data-t="record"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>Record</button>
+  <button data-t="mixer"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 4v16"/><path d="M12 4v16"/><path d="M18 4v16"/><rect x="4" y="13" width="4" height="3" rx="1" fill="currentColor"/><rect x="10" y="7" width="4" height="3" rx="1" fill="currentColor"/><rect x="16" y="11" width="4" height="3" rx="1" fill="currentColor"/></svg>Mixer</button>
+  <button data-t="songs"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>Songs</button>
 </nav>
 <div id="toast"></div>
 
 <script>
-let token = null, S = {}, lyrics = [], lyricsVersion = -1, songs = [], failures = 0, busy = false;
+'use strict';
 const $ = id => document.getElementById(id);
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-try { token = localStorage.getItem('gpsToken'); } catch (e) {}
-try { const f = parseFloat(localStorage.getItem('gpsLyricSize')); if (f) document.documentElement.style.setProperty('--lsize', f + 'px'); } catch (e) {}
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const PLAY = '<svg width="34" height="34" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/></svg>';
+const STOP = '<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+let token = null, S = {}, M = { tracks: {}, in: 0, master: 0 }, lyrics = [], lyricsVersion = -1, songs = [];
+let offset = 0, rtt = 0, synced = false, live = null, liveOk = false, lastMsg = 0, nudge = 0, pollTimer = null;
+const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+token = store.get('gpsToken');
+nudge = +(store.get('gpsNudge') || 0);
+{ const f = parseFloat(store.get('gpsLyricSize')); if (f) document.documentElement.style.setProperty('--lsize', f + 'px'); }
 
 function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), 1400); }
+function buzz() { if (navigator.vibrate) try { navigator.vibrate(12); } catch (e) {} }
 function showPair(msg) { $('pair').style.display = 'flex'; $('perr').textContent = msg || ''; }
+const api = (path, opts) => fetch(path + (path.includes('?') ? '&' : '?') + 't=' + token, Object.assign({ cache: 'no-store' }, opts || {}));
 
 async function pair(code) {
   try {
     const r = await fetch('/api/pair', { method: 'POST', body: JSON.stringify({ code: String(code).trim() }) });
     const j = await r.json();
     if (!r.ok) { showPair(j.error || 'Wrong code'); return; }
-    token = j.token;
-    try { localStorage.setItem('gpsToken', token); } catch (e) {}
+    token = j.token; store.set('gpsToken', token);
     $('pair').style.display = 'none';
-    lyricsVersion = -1;
-    poll();
-  } catch (e) { showPair('Cannot reach the laptop. Same Wi-Fi? Phone remote turned on?'); }
+    start();
+  } catch (e) { showPair('Cannot reach the laptop. Same Wi-Fi? Remote turned on?'); }
 }
+
+// ---- Clock: the phone learns the laptop's clock, so it can follow the music itself
+async function syncClock() {
+  let best = null;
+  for (let i = 0; i < 7; i++) {
+    const t0 = performance.now();
+    try {
+      const r = await api('/api/time');
+      if (r.status === 401) { showPair(); return; }
+      const j = await r.json();
+      const t1 = performance.now();
+      if (!best || t1 - t0 < best.rtt) best = { rtt: t1 - t0, off: j.t - (t0 + t1) / 2 };
+    } catch (e) { return; }
+  }
+  if (best) { offset = best.off; rtt = best.rtt; synced = true; }
+}
+const laptopNow = () => performance.now() + offset;
+
+// ---- Live connection: the laptop sends every change the moment it happens
+function connectLive() {
+  if (live) live.close();
+  if (!window.EventSource) { startPolling(); return; }
+  live = new EventSource('/api/live?t=' + token);
+  live.addEventListener('s', e => { S = JSON.parse(e.data); lastMsg = performance.now(); liveOk = true; onState(); });
+  live.addEventListener('m', e => { M = JSON.parse(e.data); lastMsg = performance.now(); });
+  live.onerror = async () => {
+    liveOk = false;
+    try { const r = await api('/api/state'); if (r.status === 401) { live.close(); token = null; showPair(); } } catch (e) {}
+  };
+}
+function startPolling() {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    try { const r = await api('/api/state'); if (r.status === 401) { showPair(); return; } S = await r.json(); lastMsg = performance.now(); onState(); } catch (e) {}
+  }, 300);
+}
+async function start() {
+  if (!token) { showPair(); return; }
+  await syncClock();
+  connectLive();
+}
+setInterval(() => { if (token) syncClock(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && token) { syncClock(); if (!liveOk) connectLive(); } });
 
 async function cmd(c, args) {
-  if (navigator.vibrate) try { navigator.vibrate(15); } catch (e) {}
+  buzz();
   try {
-    const r = await fetch('/api/cmd?t=' + token, { method: 'POST', body: JSON.stringify({ cmd: c, args: args || {} }) });
+    const r = await api('/api/cmd', { method: 'POST', body: JSON.stringify({ cmd: c, args: args || {} }) });
     if (r.status === 401) { showPair(); return; }
-    S = await r.json(); render();
+    S = await r.json(); onState();
   } catch (e) { toast('Not connected'); }
 }
-const pending = {};
-function sendLater(c, args, key) {
-  pending[key] = [c, args];
-  if (pending[key + 't']) return;
-  pending[key + 't'] = setTimeout(() => { const p = pending[key]; pending[key + 't'] = null; cmd(p[0], p[1]); }, 120);
+const pend = {};
+function later(c, args, key) {
+  pend[key] = [c, args];
+  if (pend[key + 't']) return;
+  pend[key + 't'] = setTimeout(() => { const p = pend[key]; pend[key + 't'] = null; cmd(p[0], p[1]); }, 90);
 }
-function undoTake() { if (confirm('Undo the last thing done (for example the last take)?')) cmd('undo'); }
+function marker() { cmd('marker'); toast('Marker dropped'); }
+function undo() { if (confirm('Undo the last thing done (for example the last take)?')) cmd('undo'); }
+function setNudge(v) { nudge = +v; store.set('gpsNudge', nudge); $('nudgev').textContent = (nudge > 0 ? '+' : '') + nudge + ' ms'; }
 
-async function poll() {
-  if (!token) { showPair(); return; }
-  if (busy) return;
-  busy = true;
-  try {
-    const r = await fetch('/api/state?t=' + token, { cache: 'no-store' });
-    if (r.status === 401) { token = null; showPair(); busy = false; return; }
-    S = await r.json(); failures = 0;
-    if (S.lyricsVersion !== lyricsVersion) {
-      const l = await fetch('/api/lyrics?t=' + token); lyrics = await l.json(); lyricsVersion = S.lyricsVersion; renderLyrics();
-    }
-    render();
-  } catch (e) { failures++; }
-  busy = false;
-  $('dot').classList.toggle('on', failures < 3);
+// ---- Where the music is now, as heard
+function beatNow() {
+  if (S.beatPos === undefined) return 0;
+  if (!S.playing) return S.beatPos;
+  const heardAt = laptopNow() - (S.latencyMs || 0) + nudge;
+  return S.beatPos + Math.max(-2, (heardAt - S.t)) / 60000 * (S.bpm || 120);
 }
+function fmtTime(sec) { sec = Math.max(0, sec); const m = Math.floor(sec / 60), s = Math.floor(sec % 60); return m + ':' + String(s).padStart(2, '0'); }
+function fit(name, sizes) { const n = String(name || '').length; return n <= 2 ? sizes[0] : n <= 3 ? sizes[1] : n <= 5 ? sizes[2] : sizes[3]; }
+function findAt(list, b, endKey) { if (!list) return -1; for (let i = list.length - 1; i >= 0; i--) { const it = list[i]; const end = endKey === 'l' ? it.s + it.l : it.e; if (b >= it.s - 1e-6 && b < end - 1e-6) return i; } return -1; }
 
-function setText(id, t) { const el = $(id); if (el.textContent !== t) el.textContent = t; }
-function setHtml(id, h) { const el = $(id); if (el._h !== h) { el._h = h; el.innerHTML = h; } }
-
-function render() {
+// ---- Things that change only with the state
+let shapeSig = '', lyrSig = -1, trackSig = '';
+function onState() {
   const song = S.song;
-  setText('title', song ? song.title : 'No song open');
-  setText('sub', song ? `${song.key} · ${Math.round(S.bpm || song.tempo)} BPM · ${song.timeSignature}` : 'Open one in the Songs tab');
-  setText('bb', S.countingIn ? 'Count-in' : `${S.bar || 1}.${S.beat || 1}`);
-  const secName = S.section >= 0 && S.sections ? S.sections[S.section].name : '';
-  setText('sec', secName);
-  const ch = S.chord || '–';
-  setText('ch', ch); setText('lch', ch);
-  const nx = S.nextChord ? `next <b>${esc(S.nextChord)}</b>in ${S.beatsToNext} beat${S.beatsToNext == 1 ? '' : 's'}` : '';
-  setHtml('nx', nx); setHtml('lnx', nx);
-  const bpb = S.beatsPerBar || 4;
-  let beats = ''; for (let i = 1; i <= bpb; i++) beats += `<span class="${S.playing && i === S.beat ? 'on' : ''}"></span>`;
-  setHtml('beats', beats);
-  const play = S.playing ? '■' : '▶';
-  setText('play', play); setText('lplay', play);
-  $('rec').classList.toggle('on', !!S.recording); $('rec2').classList.toggle('on', !!S.recording);
-  $('loop').classList.toggle('on', !!S.looping);
-  $('click').classList.toggle('on', !!S.click);
-  setText('click2', S.click ? 'On' : 'Off'); $('click2').classList.toggle('on', !!S.click);
-  if (document.activeElement !== $('clickvol') && !pending['cvt']) $('clickvol').value = Math.round((S.clickVol || 0) * 100);
-  setHtml('secs', (S.sections || []).map((s, i) => `<button class="chip ${i === S.section ? 'on' : ''}" onclick="cmd('section',{i:${i}})">${esc(s.name)} <span style="opacity:.6">${s.bar}</span></button>`).join('') || '<span class="note">No sections in this song yet.</span>');
-
-  // Record
-  const armed = (S.tracks || []).filter(t => t.armed);
-  setText('rech', S.recording ? '● Recording' : S.countingIn ? 'Count-in…' : armed.length ? 'Ready to record on ' + armed.map(t => t.name).join(', ') : 'Choose a track below');
-  setHtml('arms', (S.tracks || []).map(t => `<div class="track" onclick="cmd('arm',{id:'${t.id}'})"><span class="arm ${t.armed ? 'on' : ''}"></span><div class="nm">${esc(t.name)}<div class="k">${t.instrument ? 'Instrument (keyboard)' : 'Audio (microphone)'}</div></div></div>`).join('') || '<span class="note">No tracks.</span>');
-  setHtml('marks', (S.markers || []).map((m, i) => `<div class="mk"><span onclick="cmd('gotoMarker',{i:${i}})">⚑ ${esc(m.name)} <span class="note">bar ${m.bar}</span></span><button class="small" onclick="cmd('gotoMarker',{i:${i}})">Go</button><button class="small" onclick="cmd('deleteMarker',{i:${i}})">✕</button></div>`).join('') || '<span class="note">Tap ⚑ Marker while you sing to mark a part to redo.</span>');
+  set('title', song ? song.title : 'No song open');
+  set('sub', song ? `${song.key} · ${Math.round(S.bpm || song.tempo)} BPM · ${song.timeSignature}` : 'Open one in Songs');
+  $('playbtn').innerHTML = S.playing ? STOP : PLAY; $('lplay').innerHTML = S.playing ? STOP : PLAY;
+  $('recbtn').classList.toggle('on', !!S.recording);
+  $('loopbtn').classList.toggle('on', !!S.looping); $('clickbtn').classList.toggle('on', !!S.click);
+  set('clickon', S.click ? 'On' : 'Off'); $('clickon').classList.toggle('g', !!S.click);
+  if (document.activeElement !== $('clickvol') && !pend.cvt) $('clickvol').value = Math.round((S.clickVol || 0) * 100);
+  set('laptop', S.laptop ? 'Connected to ' + S.laptop : 'Studio laptop');
+  // Song shape: strip, jump chips
+  const sig = JSON.stringify([S.sections, S.lengthBeats]);
+  if (sig !== shapeSig) { shapeSig = sig; buildStrip(); }
+  if (S.lyricsVersion !== lyrSig) { lyrSig = S.lyricsVersion; api('/api/lyrics').then(r => r.json()).then(l => { lyrics = l; buildLyrics(); }).catch(() => {}); }
+  buildArms(); buildMarks(); buildMixer();
   const ci = $('countin');
   if (ci.options.length !== (S.countInNames || []).length) ci.innerHTML = (S.countInNames || []).map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
   if (document.activeElement !== ci) ci.value = S.countIn;
+  set('mcount', 'Mixer · ' + ((S.tracks || []).length) + ' tracks');
+  if ($('t-songs').classList.contains('on')) loadSongs();
+}
+function set(id, t) { const el = $(id); if (el && el.textContent !== t) el.textContent = t; }
+function html(id, h) { const el = $(id); if (el && el._h !== h) { el._h = h; el.innerHTML = h; } }
 
-  // Mixer: rebuild only when the tracks change; sliders follow unless being dragged
-  const sig = (S.tracks || []).map(t => t.id + t.name).join('|');
-  if ($('mixer')._sig !== sig) {
-    $('mixer')._sig = sig;
-    $('mixer').innerHTML = (S.tracks || []).map(t => `<div class="mix"><div class="top"><span class="nm" style="flex:1;font-weight:600">${esc(t.name)}</span><span class="db" id="db-${t.id}"></span><button class="ms m" id="m-${t.id}" onclick="cmd('mute',{id:'${t.id}'})">M</button><button class="ms s" id="s-${t.id}" onclick="cmd('solo',{id:'${t.id}'})">S</button></div><input type="range" min="-60" max="6" step="0.5" id="v-${t.id}" oninput="volIn('${t.id}',this.value)"></div>`).join('') || '<span class="note">No tracks.</span>';
+function buildStrip() {
+  const secs = S.sections || [], total = Math.max(1, S.lengthBeats || (secs.length ? secs[secs.length - 1].e : 1));
+  html('strip', secs.map((s, i) => `<div style="flex:${Math.max(.3, s.e - s.s)};background:${esc(s.colour)}" onclick="cmd('section',{i:${i}})"></div>`).join('') + '<span class="ph" id="ph"></span>');
+  html('striplbl', secs.map(s => `<span style="flex:${Math.max(.3, s.e - s.s)}">${esc(s.name)}</span>`).join(''));
+  html('jump', secs.map((s, i) => `<button class="chip" data-i="${i}" onclick="cmd('section',{i:${i}})">${esc(s.name)}<small>${s.bar}</small></button>`).join('') || '<span class="empty">No sections in this song yet.</span>');
+}
+function buildLyrics() {
+  html('lyrics', lyrics.length ? lyrics.map(l => `<div class="ls" data-n="${esc(l.name)}"><div class="n">${esc(l.name)}</div><div class="w">${esc(l.text || '(no words yet)')}</div></div>`).join('') : '<p class="empty">No lyrics for this song yet. Type them in the Song Library on the laptop.</p>');
+  lastLyr = null;
+}
+function buildArms() {
+  html('arms', (S.tracks || []).map(t => `<button class="rchip ${t.armed ? 'on' : ''}" onclick="cmd('arm',{id:'${t.id}'})"><span class="c" style="background:${esc(t.colour)}"></span>${esc(t.name)}</button>`).join('') || '<span class="empty" style="padding-left:4px">No tracks.</span>');
+}
+function buildMarks() {
+  html('marks', (S.markers || []).map((m, i) => `<div class="mk"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ef5b47" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h12l-2 4 2 4H5"/></svg><span class="tx" onclick="cmd('gotoMarker',{i:${i}})">${esc(m.name)} <span>· bar ${m.bar}</span></span><button class="sbtn g" onclick="cmd('recordFrom',{i:${i}})">Record from here</button><button class="sbtn" aria-label="Delete marker" onclick="cmd('deleteMarker',{i:${i}})">✕</button></div>`).join('') || '<div class="mk"><span class="tx" style="color:var(--faint);font-weight:500;white-space:normal">Tap Marker while you sing to mark a line to redo.</span></div>');
+}
+
+// ---- Mixer: faders and pan knobs you drag
+const posFromDb = db => db <= -60 ? 0 : Math.pow((db + 60) / 66, 2);
+const dbFromPos = p => p <= 0.001 ? -60 : Math.min(6, 66 * Math.sqrt(p) - 60);
+const dbText = db => db <= -59.9 ? '-∞' : (db > 0 ? '+' : '') + db.toFixed(1);
+let dragging = null;
+function buildMixer() {
+  const tracks = S.tracks || [];
+  const sig = tracks.map(t => t.id + t.name + t.colour).join('|');
+  if (sig !== trackSig) {
+    trackSig = sig;
+    $('strips').innerHTML = tracks.map(t => strip(t.id, t.name, t.colour, true)).join('') + strip('master', 'Master', '#e0b04f', false);
+    for (const t of tracks) wire(t.id);
+    wire('master');
   }
-  for (const t of S.tracks || []) {
-    const v = $('v-' + t.id); if (!v) continue;
-    if (document.activeElement !== v && !pending['v' + t.id + 't']) v.value = t.db;
-    $('db-' + t.id).textContent = (+v.value <= -60 ? '-∞' : (+v.value).toFixed(1)) + ' dB';
-    $('m-' + t.id).classList.toggle('on', t.mute); $('s-' + t.id).classList.toggle('on', t.solo);
-  }
-  // Lyrics highlight
-  document.querySelectorAll('.lsec').forEach(el => {
-    const on = el.dataset.n === secName;
-    if (on && !el.classList.contains('on') && $('t-lyrics').classList.contains('on')) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    el.classList.toggle('on', on);
+  for (const t of tracks) paintStrip(t.id, t.db, t.pan, t.mute, t.solo);
+  paintStrip('master', S.masterDb || 0, 0, false, false);
+}
+function strip(id, name, colour, full) {
+  return `<div class="st ${full ? '' : 'master'}" id="st-${id}"><div class="top" style="background:${esc(colour)}"></div><div class="nm">${esc(name)}</div>`
+    + (full ? `<div class="knob" id="kn-${id}" aria-label="Pan ${esc(name)}"><i></i></div><div class="pn" id="pn-${id}">C</div>` : '<div style="height:44px"></div>')
+    + `<div class="fz"><div class="mtr"><i id="mt-${id}"></i></div><div class="fd" id="fd-${id}"><div class="tr"></div><div class="cap2" id="cp-${id}"></div></div></div>`
+    + `<div class="db" id="db-${id}">0.0 dB</div>`
+    + (full ? `<div class="ms"><button class="m" id="m-${id}" aria-label="Mute ${esc(name)}" onclick="cmd('mute',{id:'${id}'})">M</button><button class="s" id="s-${id}" aria-label="Solo ${esc(name)}" onclick="cmd('solo',{id:'${id}'})">S</button></div>` : '<div style="height:38px"></div>')
+    + '</div>';
+}
+function wire(id) {
+  const fd = $('fd-' + id);
+  const move = e => {
+    const r = fd.getBoundingClientRect(), y = (e.touches ? e.touches[0].clientY : e.clientY);
+    const p = Math.max(0, Math.min(1, 1 - (y - r.top - 12) / Math.max(1, r.height - 24)));
+    const db = Math.round(dbFromPos(p) * 2) / 2;
+    paintFader(id, db);
+    if (id === 'master') later('masterVol', { db }, 'v' + id); else later('vol', { id, db }, 'v' + id);
+  };
+  fd.addEventListener('pointerdown', e => { dragging = id; fd.setPointerCapture(e.pointerId); move(e); });
+  fd.addEventListener('pointermove', e => { if (dragging === id) move(e); });
+  fd.addEventListener('pointerup', () => { dragging = null; });
+  fd.addEventListener('pointercancel', () => { dragging = null; });
+  fd.addEventListener('dblclick', () => { paintFader(id, 0); if (id === 'master') cmd('masterVol', { db: 0 }); else cmd('vol', { id, db: 0 }); });
+  const kn = $('kn-' + id);
+  if (!kn) return;
+  let startY = 0, startX = 0, startPan = 0;
+  kn.addEventListener('pointerdown', e => { dragging = 'k' + id; kn.setPointerCapture(e.pointerId); startY = e.clientY; startX = e.clientX; startPan = (S.tracks.find(t => t.id === id) || {}).pan || 0; });
+  kn.addEventListener('pointermove', e => {
+    if (dragging !== 'k' + id) return;
+    let pan = Math.max(-1, Math.min(1, startPan + ((e.clientX - startX) - (e.clientY - startY)) / 120));
+    if (Math.abs(pan) < .04) pan = 0;
+    paintKnob(id, pan); later('pan', { id, pan }, 'p' + id);
   });
-  if ($('t-songs').classList.contains('on')) renderSongs();
+  kn.addEventListener('pointerup', () => { dragging = null; });
+  kn.addEventListener('dblclick', () => { paintKnob(id, 0); cmd('pan', { id, pan: 0 }); });
 }
-function volIn(id, v) { $('db-' + id).textContent = (+v <= -60 ? '-∞' : (+v).toFixed(1)) + ' dB'; sendLater('vol', { id, db: +v }, 'v' + id); }
+function paintFader(id, db) {
+  const fd = $('fd-' + id), cp = $('cp-' + id); if (!fd) return;
+  const h = fd.clientHeight - 24;
+  cp.style.top = Math.round((1 - posFromDb(db)) * h) + 'px';
+  $('db-' + id).textContent = dbText(db) + ' dB';
+}
+function paintKnob(id, pan) {
+  const k = $('kn-' + id); if (!k) return;
+  k.firstChild.style.transform = `rotate(${pan * 135}deg)`;
+  $('pn-' + id).textContent = Math.abs(pan) < .02 ? 'C' : (pan < 0 ? 'L' : 'R') + Math.round(Math.abs(pan) * 100);
+}
+function paintStrip(id, db, pan, mute, solo) {
+  if (dragging !== id && !pend['v' + id + 't']) paintFader(id, db);
+  if (dragging !== 'k' + id && !pend['p' + id + 't']) paintKnob(id, pan);
+  const m = $('m-' + id), s = $('s-' + id);
+  if (m) m.classList.toggle('on', !!mute);
+  if (s) s.classList.toggle('on', !!solo);
+}
+window.addEventListener('resize', () => { trackSig = ''; if (S.tracks) buildMixer(); });
 
-function renderLyrics() {
-  setHtml('lyrics', lyrics.length ? lyrics.map(l => `<div class="lsec" data-n="${esc(l.name)}"><div class="n">${esc(l.name)}</div><div class="lyr">${esc(l.text || '(no words yet)')}</div></div>`).join('') : '<p class="note">No lyrics for this song yet. Type them in the Song Library on the laptop.</p>');
+// ---- Songs
+async function loadSongs() {
+  try { const r = await api('/api/songs'); songs = await r.json(); renderSongs(); } catch (e) {}
 }
-function fontSize(d) {
-  const cur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lsize')) || 20;
-  const n = Math.max(14, Math.min(44, cur + d));
-  document.documentElement.style.setProperty('--lsize', n + 'px');
-  try { localStorage.setItem('gpsLyricSize', n); } catch (e) {}
-}
-async function renderSongs() {
-  try { const r = await fetch('/api/songs?t=' + token); songs = await r.json(); } catch (e) { return; }
-  const openId = S.song ? S.song.id : '';
-  setHtml('songs', songs.map(s => `<div class="song ${s.id === openId ? 'on' : ''}" onclick="openSong('${s.id}')"><div class="nm">${esc(s.title)}<div class="k">${esc(s.key)} · ${s.tempo} BPM · ${esc(s.status)}</div></div>${s.id === openId ? '<span class="k">open</span>' : '›'}</div>`).join('') || '<span class="note">No songs yet.</span>');
+function renderSongs() {
+  const q = $('find').value.trim().toLowerCase(), openId = S.song ? S.song.id : '';
+  const cols = { Idea: '#8c8f99', Written: '#5b9be0', Arranged: '#a98be0', Recording: '#e07a4f', Recorded: '#e0b04f', Mixed: '#5fc77a', Released: '#5fc77a' };
+  html('songs', songs.filter(s => !q || s.title.toLowerCase().includes(q)).map(s => {
+    const c = cols[s.status] || '#8c8f99', on = s.id === openId;
+    return `<button class="song ${on ? 'on' : ''}" onclick="openSong('${s.id}')"><span class="ic" style="color:${c}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span style="flex:1;min-width:0"><span class="nm" style="display:block">${esc(s.title)}</span><span class="k" style="display:block">${esc(s.key)} · ${s.tempo} BPM · <span style="color:${c};font-weight:600">${esc(s.status)}</span></span></span>${on ? '<span style="font-size:12px;font-weight:700;color:var(--goldt)">Open</span>' : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8c8f99" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>'}</button>`;
+  }).join('') || '<p class="empty">No songs found.</p>');
 }
 function openSong(id) {
   const s = songs.find(x => x.id === id);
   if (S.song && S.song.id === id) return;
   if (confirm('Open "' + (s ? s.title : 'this song') + '" on the laptop?')) { cmd('open', { id }); toast('Opening…'); }
 }
+function fontSize(d) {
+  const cur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lsize')) || 24;
+  const n = Math.max(16, Math.min(48, cur + d));
+  document.documentElement.style.setProperty('--lsize', n + 'px'); store.set('gpsLyricSize', n);
+}
 
-document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
-  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === 't-' + b.dataset.t));
-  if (b.dataset.t === 'songs') renderSongs();
-  if (b.dataset.t === 'lyrics') { const on = document.querySelector('.lsec.on'); if (on) on.scrollIntoView({ block: 'center' }); }
+// ---- Every frame: the clock, the beat, the chords, the meters
+let lastLyr = null, lastSec = -2, lastChordKey = '', hist = new Array(24).fill(0), histT = 0, peaks = {};
+for (let i = 0; i < 24; i++) $('hist').insertAdjacentHTML('beforeend', '<div></div>');
+function frame() {
+  requestAnimationFrame(frame);
+  const b = beatNow(), bpb = S.bpb || 4;
+  // Connection pill
+  const fresh = performance.now() - lastMsg < 3000;
+  const pill = $('sync'); pill.classList.toggle('off', !fresh);
+  pill.lastChild.textContent = !fresh ? 'Offline' : synced ? 'In sync' : 'Connected';
+  set('conninfo', fresh ? `Wi-Fi delay ${Math.round(rtt / 2)} ms · ${liveOk ? 'live' : 'checking'} · ${synced ? 'in sync' : 'syncing'}` : 'Not connected: same Wi-Fi? Remote on?');
+  if (S.beatPos === undefined) return;
+  // Bar . beat, time
+  const rel = b - (S.barStart ?? 0);
+  const bar = (S.bar || 1) + Math.floor(rel / bpb);
+  const beatIn = Math.floor(((rel % bpb) + bpb) % bpb) + 1;
+  html('bb', `${bar}<span style="color:#5d606b">.</span>${beatIn}`);
+  const sec = (S.seconds || 0) + (b - S.beatPos) * 60 / (S.bpm || 120);
+  set('clock', fmtTime(sec) + (S.lengthSec ? ' / ' + fmtTime(S.lengthSec) : ''));
+  let beats = ''; for (let i = 1; i <= bpb; i++) beats += `<span class="${i === beatIn && S.playing ? 'on' : i < beatIn ? 'past' : ''}"></span>`;
+  html('beats', beats);
+  // Section
+  const si = findAt(S.sections, b, 'e');
+  const sec0 = si >= 0 ? S.sections[si] : null;
+  set('secname', sec0 ? sec0.name : '–');
+  if (si !== lastSec) {
+    lastSec = si;
+    document.querySelectorAll('#jump .chip').forEach(c => c.classList.toggle('on', +c.dataset.i === si));
+  }
+  const ph = $('ph');
+  if (ph && S.sections && S.sections.length) {
+    const tot = S.sections.reduce((a, s) => a + Math.max(.3, s.e - s.s), 0), strip = $('strip');
+    let acc = 0, x = 0;
+    for (const s of S.sections) { const w = Math.max(.3, s.e - s.s); if (b < s.e) { x = acc + Math.max(0, Math.min(1, (b - s.s) / w)) * w; break; } acc += w; x = acc; }
+    ph.style.left = Math.min(strip.clientWidth - 3, (x / tot) * (strip.clientWidth - 3 * (S.sections.length - 1)) + 3 * Math.max(0, S.sections.findIndex(s => b < s.e))) + 'px';
+  }
+  // Chords: now, next, then two more
+  const ch = S.chords || [], ci = findAt(ch, b, 'l');
+  let ni = ci >= 0 ? ci + 1 : ch.findIndex(c => c.s > b);
+  if (ni < 0 || ni >= ch.length) ni = -1;
+  const cur = ci >= 0 ? ch[ci] : null, nx = ni >= 0 ? ch[ni] : null;
+  const key = ci + ':' + ni + ':' + bar;
+  if (key !== lastChordKey) {
+    lastChordKey = key;
+    let h = `<div class="ch now"><div class="prog" id="cprog"></div><div class="k">NOW</div><div class="n" style="font-size:${fit(cur && cur.n, [56, 46, 34, 26])}px;line-height:56px">${cur ? esc(cur.n) : '–'}</div></div>`;
+    h += `<div class="ch nx"><div class="k">NEXT</div><div class="n" style="font-size:${fit(nx && nx.n, [38, 32, 24, 19])}px;line-height:42px">${nx ? esc(nx.n) : '–'}</div></div>`;
+    for (let k = 1; k <= 2; k++) {
+      const c = ni >= 0 ? ch[ni + k] : null;
+      const cbar = c ? (S.bar || 1) + Math.floor((c.s - (S.barStart ?? 0)) / bpb) : '';
+      h += `<div class="ch later" style="${k === 2 ? 'color:#8c8f99' : ''}"><div class="k">${c ? 'bar ' + cbar : ''}</div><div class="n" style="font-size:${fit(c && c.n, [28, 22, 17, 14])}px;line-height:38px">${c ? esc(c.n) : ''}</div></div>`;
+    }
+    html('chords', h);
+    // Shrink each name until it fits its card (phones use their own, wider fonts)
+    document.querySelectorAll('#chords .n').forEach(n => { let fs = parseFloat(n.style.fontSize) || 30; while (n.scrollWidth > n.clientWidth + 1 && fs > 13) { fs -= 2; n.style.fontSize = fs + 'px'; } });
+    set('lnow', cur ? cur.n : '–'); set('lnext', nx ? nx.n : '–');
+  }
+  const cp = $('cprog'); if (cp) cp.style.width = cur ? Math.max(0, Math.min(100, (b - cur.s) / cur.l * 100)) + '%' : '0';
+  html('nextin', nx ? `next in <b style="color:var(--text)">${Math.max(1, Math.ceil(nx.s - b - 1e-6))} beat${Math.ceil(nx.s - b - 1e-6) === 1 ? '' : 's'}</b>` : '');
+  // Lyrics: the section sung now
+  if (sec0) {
+    const bars = Math.max(1, Math.round((sec0.e - sec0.s) / bpb)), inBar = Math.min(bars, Math.floor((b - sec0.s) / bpb) + 1);
+    set('lbar', `bar ${inBar} of ${bars}`); $('lprog').style.width = Math.min(100, (b - sec0.s) / (sec0.e - sec0.s) * 100) + '%';
+  } else set('lbar', '–');
+  const lname = sec0 ? sec0.name : '';
+  if (lname !== lastLyr) {
+    lastLyr = lname;
+    let target = null;
+    document.querySelectorAll('.ls').forEach(el => { const on = el.dataset.n === lname || (!lyrics.some(l => l.name === lname) && el.dataset.n === lname.replace(/ 1$/, '')); el.classList.toggle('on', on); if (on) target = el; });
+    if (target && $('t-lyrics').classList.contains('on')) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  // Recording
+  const rec = !!S.recording;
+  $('bigrec').classList.toggle('on', rec || !!S.countingIn); set('reccap', rec || S.countingIn ? 'Stop' : 'Record');
+  $('rtime').classList.toggle('on', rec);
+  const rsec = rec ? Math.max(0, sec - (S.recStartSec || 0)) : 0;
+  set('rtime', fmtTime(rsec) + '.' + Math.floor((rsec * 10) % 10));
+  const armed = (S.tracks || []).filter(t => t.armed).map(t => t.name).join(', ');
+  set('rinfo', rec ? `Recording take ${(S.takes || 0) + 1}${armed ? ' on ' + armed : ''}` : armed ? `Ready to record on ${armed}` : 'Choose a track above');
+  // Count-in
+  const counting = !!S.countingIn && (S.countInBeats || 0) > 0;
+  $('count').classList.toggle('on', counting);
+  if (counting) {
+    const el = Math.max(0, (laptopNow() - (S.countInStartT || S.t) - (S.latencyMs || 0) + nudge) / 60000 * (S.bpm || 120));
+    const left = Math.max(1, S.countInBeats - Math.floor(el));
+    set('cnum', String(left));
+    let d = ''; for (let i = 0; i < S.countInBeats; i++) d += `<span style="width:16px;height:16px;border-radius:50%;background:${i < Math.floor(el) + 1 ? '#ef5b47' : '#2a2d36'}"></span>`;
+    html('cdots', d);
+    set('cwhat', armed ? 'Recording on ' + armed + ' in' : 'Recording in');
+    set('cwhere', sec0 ? `Starts at bar ${bar} · ${sec0.name}` + (cur ? ` · chord ${cur.n}` : '') : '');
+  }
+  // Meters
+  const now = performance.now();
+  const level = M.in || 0;
+  if (now - histT > 66) { histT = now; hist.shift(); hist.push(level); const bars = $('hist').children; for (let i = 0; i < 24; i++) { const v = hist[i]; bars[i].style.height = Math.max(3, v * 100) + '%'; bars[i].style.background = v > .9 ? '#ef5b47' : v > .78 ? '#e0b04f' : '#5fc77a'; } }
+  $('lvl').style.width = (level * 100) + '%';
+  const lt = $('lvltxt');
+  const txt = level < .02 ? ['No sound', '#8c8f99'] : level < .55 ? ['Too quiet', '#e0b04f'] : level > .92 ? ['Too loud', '#ef7a68'] : ['Good level', '#7ad693'];
+  if (lt.textContent !== txt[0]) { lt.textContent = txt[0]; lt.style.color = txt[1]; }
+  if ($('t-mixer').classList.contains('on')) {
+    const all = Object.assign({ master: M.master || 0 }, M.tracks || {});
+    for (const id in all) { const el = $('mt-' + id); if (!el) continue; const v = all[id]; peaks[id] = Math.max(v, (peaks[id] || 0) - 0.012); el.style.height = (peaks[id] * 100) + '%'; }
+  }
+}
+
+document.querySelectorAll('#nav button').forEach(btn => btn.onclick = () => {
+  buzz();
+  document.querySelectorAll('#nav button').forEach(x => x.classList.toggle('on', x === btn));
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === 't-' + btn.dataset.t));
+  if (btn.dataset.t === 'songs') loadSongs();
+  if (btn.dataset.t === 'mixer') { trackSig = ''; buildMixer(); }
+  if (btn.dataset.t === 'lyrics') { const on = document.querySelector('.ls.on'); if (on) on.scrollIntoView({ block: 'center' }); }
 });
-
-// A code in the link from the QR (#p=1234) pairs at once
+setNudge(nudge); $('nudge').value = nudge;
 const m = location.hash.match(/p=(\d{4})/);
 if (m) { history.replaceState(null, '', '/'); pair(m[1]); }
-if (!token && !m) showPair();
-setInterval(poll, 300);
-poll();
+else start();
+requestAnimationFrame(frame);
 </script>
 </body>
 </html>

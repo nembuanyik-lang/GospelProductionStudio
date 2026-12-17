@@ -240,6 +240,7 @@ namespace Learn
                                     "Make the band", "studio", "Click \"Make the band\".", [] (const Context& c) { return c.hasBand(); }), "Band..."),
                     task ("Close the band window (click anywhere outside it) and listen.",
                           "tip:Play / Pause", "studio", "Play the song.", [] (const Context& c) { return c.studio().isPlaying(); }),
+                    read ("Good to know: \"Just my chords\" and Level \"Simple\" both leave out fills and runs, even when their boxes are ticked. \"Full band\" brings everything back. \"The song grows\" needs at least two verses and two choruses in the Sections lane."),
                     read ("\"Remove the band\" (in the same window) takes the band parts away again. Your own clips on the tracks are never removed."),
                 } });
 
@@ -728,7 +729,8 @@ namespace Learn
                     read ("On the phone, open Record: tap the track to record on (for your voice, an audio track such as Lead Vocal), then the big Record button. Stop when the take is done."),
                     read ("While you sing, tap \"Marker\" at a line you want to sing again. Red flags appear on the laptop's ruler; tap one in the phone's list to go back there."),
                     read ("Lyrics shows the words of the section you are in, with the chord now and the next chord. A+ makes the words bigger."),
-                    read ("Mixer: turn the band down or the click up for your headphones, without walking to the laptop."),
+                    read ("Mixer: drag a fader to turn the band down, the knob to pan, M and S to mute and solo; the click volume is at the bottom. Turn the phone sideways to see every track."),
+                    read ("Record: the microphone meter says Too quiet, Good level or Too loud. Aim for Good level before you record. Each marker has \"Record from here\" to sing a line again."),
                 } });
 
                 mod.lessons.push_back ({ "11.17", "Repeat a section and keep a backup",

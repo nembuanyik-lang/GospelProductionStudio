@@ -83,7 +83,9 @@ private:
     std::array<Key, 16> keys;
     std::array<double, 128> phase {};
     std::array<double, 128> phaseInc {};
-    std::vector<float> sine;
+    std::vector<float> sine, rich;                  // a clean wheel, and a lower wheel's fuller wave (1.23)
+    std::array<float, 128> wheelOut {}, wheelGain {}, wheelRich {};
+    std::array<int, 128> partner {};                // the wheel sharing its compartment: it leaks in a little
     int keysDown = 0;
     juce::Random noise;
     float clickFilter = 0.0f;
@@ -99,6 +101,9 @@ private:
     struct Biquad { float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
                     float process (float x) { auto y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y; } };
     Biquad lowSplit, highSplit, lowSplit2, highSplit2;
+    Biquad hornPeak, hornTop, drumBody;             // the cabinet's own colour (1.23)
+    std::vector<float> roomL, roomR;                // the room around the cabinet: early reflections
+    int roomWrite = 0;
     std::vector<float> hornBuffer, drumBuffer;
     int rotorWrite = 0;
     double hornAngle = 0.0, drumAngle = 0.0, hornSpeed = 0.8, drumSpeed = 0.67;

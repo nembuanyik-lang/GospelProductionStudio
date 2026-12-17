@@ -3441,6 +3441,105 @@ namespace RenderTest
         }
 
         //======================================================================
+        //  1.23: the organ (real tonewheel tuning, leakage, cabinet) and the band's organ setting
+        //======================================================================
+        void organTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "organ (1.23):" << std::endl;
+            const double beat = 60.0 / 90.0;
+            auto beats = [&] (double seconds) { return te::BeatPosition::fromBeats (seconds / beat); };
+            auto len = [&] (double seconds) { return te::BeatDuration::fromBeats (seconds / beat); };
+            double sr = 44100.0;
+            auto one = [&] (const char* name, int note, int bar, bool leslieOn)
+            {
+                const auto f = folder.getChildFile (name);
+                render (engine, f, OrganPlugin::xmlTypeName, [bar, leslieOn] (te::Plugin& p)
+                {
+                    auto& o = dynamic_cast<OrganPlugin&> (p);
+                    for (int d = 0; d < 9; ++d) o.drawbars[(size_t) d] = d == bar ? 8 : 0;
+                    o.leslie = leslieOn ? 1 : 0; o.vibrato = 0; o.click = 0.0f; o.percOn = false; o.drive = 0.0f;
+                }, [&] (te::MidiList& m) { m.addNote (note, beats (0.0), len (4.0), 100, 0, nullptr); }, 4.3);
+                return readWav (f, sr);
+            };
+            // 1. Tuning: count the waves of a held note over three seconds
+            auto pitch = [&] (const juce::AudioBuffer<float>& b)
+            {
+                const int from = (int) (0.5 * sr), to = (int) (3.5 * sr);
+                double first = -1.0, last = -1.0;
+                int n = 0;
+                for (int i = from + 1; i < to; ++i)
+                {
+                    const auto a = b.getSample (0, i - 1), c = b.getSample (0, i);
+                    if (a < 0.0f && c >= 0.0f)
+                    {
+                        const auto t = (i - 1) + a / (a - c);
+                        if (first < 0.0) first = t;
+                        last = t;
+                        ++n;
+                    }
+                }
+                return n > 1 ? (n - 1) / ((last - first) / sr) : 0.0;
+            };
+            const auto a4 = pitch (one ("organ_a4.wav", 69, 2, false));
+            const auto c4 = pitch (one ("organ_c4.wav", 60, 2, false));
+            const auto c4Hammond = 20.0 * 85.0 / 104.0 * 2.0 * 8.0;     // 261.54 Hz (equal tuning: 261.63)
+            const bool tuned = std::abs (a4 - 440.0) < 0.05 && std::abs (c4 - c4Hammond) < 0.03 && std::abs (c4 - 261.626) > 0.06;
+            std::cout << "  tonewheel tuning (gears): A4 " << juce::String (a4, 2) << " Hz, C4 " << juce::String (c4, 2) << " Hz (a real Hammond: "
+                      << juce::String (c4Hammond, 2) << "; equal tuning 261.63)" << (tuned ? "  ok" : "  FAILED") << std::endl;
+
+            // 2. Leakage: the compartment partner (four octaves up) sounds faintly under a single 8' tone
+            const auto c4buf = readWav (folder.getChildFile ("organ_c4.wav"), sr);
+            const auto main = toneDb (c4buf, sr, c4Hammond, 0.5, 3.5);
+            const auto leak = toneDb (c4buf, sr, c4Hammond * 16.0, 0.5, 3.5);
+            const auto quiet = toneDb (c4buf, sr, c4Hammond * 16.0 * 1.06, 0.5, 3.5);
+            const bool leaks = main - leak > 30.0 && main - leak < 60.0 && leak > quiet + 6.0;
+            std::cout << "  tonewheel leakage: partner wheel " << juce::String (leak - main, 1) << " dB under the note" << (leaks ? "  ok" : "  FAILED") << std::endl;
+
+            // 3. The cabinet in a room: clean, sensible level, sound continues briefly after the key (reflections)
+            const auto les = one ("organ_leslie.wav", 60, 2, true);
+            const auto peak = les.getMagnitude (0, les.getNumSamples());
+            bool finite = true;
+            for (int ch = 0; ch < les.getNumChannels(); ++ch)
+                for (int i = 0; i < les.getNumSamples(); i += 5) finite = finite && std::isfinite (les.getSample (ch, i));
+            float tail = 0.0f;
+            const int rel = (int) (4.0 * sr);
+            for (int i = rel + (int) (0.012 * sr); i < rel + (int) (0.02 * sr) && i < les.getNumSamples(); ++i) tail = juce::jmax (tail, std::abs (les.getSample (0, i)));
+            std::cout << "  Leslie cabinet and room: peak " << juce::String (juce::Decibels::gainToDecibels (peak), 1) << " dB"
+                      << (finite && peak > 0.004f && peak < 0.99f && tail > 0.0f ? "  ok" : "  FAILED") << std::endl;
+
+            // 4. The band's organ under a worship ballad: the soft pad, not the loud "Gospel Full"
+            {
+                auto editFile = folder.getChildFile ("organ_band.tracktionedit");
+                editFile.deleteFile();
+                auto edit = te::createEmptyEdit (engine, editFile);
+                edit->editFileRetriever = [editFile] { return editFile; };
+                auto chord = [] (int root, const char* q) { Theory::Chord c; c.root = root; c.quality = q; return c; };
+                ChordTrack::add (*edit, chord (0, ""), 0, 16);
+                ChordTrack::add (*edit, chord (5, ""), 16, 16);
+                auto* arr = edit->getArrangerTrack();
+                auto& ts = edit->tempoSequence;
+                arr->insertNewClip (te::TrackItem::Type::arranger, "Verse 1", te::TimeRange (ts.toTime (te::BeatPosition()), ts.toTime (te::BeatPosition::fromBeats (16))), nullptr);
+                arr->insertNewClip (te::TrackItem::Type::arranger, "Chorus", te::TimeRange (ts.toTime (te::BeatPosition::fromBeats (16)), ts.toTime (te::BeatPosition::fromBeats (32))), nullptr);
+                Backing::Settings set;
+                for (int i = 0; i < (int) Backing::styles().size(); ++i)
+                    if (juce::String (Backing::styles()[(size_t) i].name) == "Worship ballad") set.style = i;
+                for (auto& pl : set.players) pl = true;
+                Backing::apply (*edit, Theory::Key { 0, false }, 4.0, set);
+                juce::String preset, mine;
+                for (auto* t : te::getAudioTracks (*edit))
+                    if (auto* o = dynamic_cast<OrganPlugin*> (StudioEngine::getInstrumentPlugin (*t))) preset = o->presetName.get();
+                // An organ setting you chose yourself is left alone
+                for (auto* t : te::getAudioTracks (*edit))
+                    if (auto* o = dynamic_cast<OrganPlugin*> (StudioEngine::getInstrumentPlugin (*t))) o->applyPreset (OrganPlugin::presets()[2]);
+                Backing::apply (*edit, Theory::Key { 0, false }, 4.0, set);
+                for (auto* t : te::getAudioTracks (*edit))
+                    if (auto* o = dynamic_cast<OrganPlugin*> (StudioEngine::getInstrumentPlugin (*t))) mine = o->presetName.get();
+                const bool ok = preset == "Soft Worship Pad" && mine == OrganPlugin::presets()[2].name;
+                std::cout << "  the band's organ under a worship ballad: \"" << preset << "\"; one you set yourself stays \"" << mine << "\"" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+        }
+
+        //======================================================================
         //  1.10: key changes (the last chorus a step higher)
         //======================================================================
         void keyChangeTests (te::Engine& engine, const juce::File& folder)
@@ -5441,6 +5540,9 @@ namespace RenderTest
 
             // 2. Going back: the song as it was, and the present kept as a version
             {
+                // The present must differ from every saved version, or there is nothing new to keep
+                edit->ensureNumberOfAudioTracks (5);
+                te::EditFileOperations (*edit).save (true, true, false);
                 juce::File oldest;
                 for (auto& v : versions) if (v.kind == "opened") oldest = v.file;
                 SongSafety::Version v; v.file = oldest; v.kind = "opened";
@@ -6603,7 +6705,7 @@ namespace RenderTest
         song.title = "Here I Am to Worship";
         song.key = "C major";
         song.tempo = 120;
-        song.sections = { { "Verse", "Light of the world", 4 }, { "Chorus", "Here I am to worship", 4 }, { "Verse", "King of all days", 4 } };
+        song.sections = { { "Verse", "First verse words", 4 }, { "Chorus", "Chorus words", 4 }, { "Verse", "Second verse words", 4 } };
         library.update (song);
 
         auto studio = std::make_unique<StudioEngine>();
@@ -6736,7 +6838,7 @@ namespace RenderTest
             cmd ("open", arg ("id", id));
             cmd ("open", arg ("id", "no-such-song"));
             const bool ok = lyr.size() == 3 && lyr[0].getProperty ("name", {}).toString() == "Verse 1" && lyr[1].getProperty ("name", {}).toString() == "Chorus"
-                         && lyr[2].getProperty ("text", {}).toString() == "King of all days"
+                         && lyr[2].getProperty ("text", {}).toString() == "Second verse words"
                          && songs.size() == 1 && songs[0].getProperty ("title", {}).toString() == "Here I Am to Worship" && opened == id;
             std::cout << "  lyrics by section (Verse 1, Chorus, Verse 2), song list, open a song from the phone" << (ok ? "  ok" : "  FAILED") << std::endl;
         }
@@ -6788,7 +6890,94 @@ namespace RenderTest
                       << (ok ? "  ok" : "  FAILED") << std::endl;
         }
 
-        // 7. The QR code and turning it off
+        // 7. 1.22: the live connection, the clock, the song's shape, pan and master
+        {
+            struct Live final : public juce::Thread
+            {
+                Live (int p, juce::String t) : juce::Thread ("remote live client"), port (p), token (std::move (t)) {}
+                void run() override
+                {
+                    juce::StreamingSocket s;
+                    if (! s.connect ("127.0.0.1", port, 2000)) return;
+                    const juce::String req = "GET /api/live?t=" + token + " HTTP/1.1\r\nHost: x\r\nAccept: text/event-stream\r\n\r\n";
+                    s.write (req.toRawUTF8(), (int) req.getNumBytesAsUTF8());
+                    char buf[8192];
+                    while (! threadShouldExit())
+                    {
+                        if (s.waitUntilReady (true, 50) <= 0) continue;
+                        const int n = s.read (buf, sizeof (buf), false);
+                        if (n <= 0) break;
+                        const juce::ScopedLock sl (lock);
+                        text += juce::String::fromUTF8 (buf, n);
+                        stamps.push_back ({ juce::Time::getMillisecondCounterHiRes(), text.length() });
+                    }
+                }
+                int count (const juce::String& what) { const juce::ScopedLock sl (lock); int n = 0, i = 0; while ((i = text.indexOf (i, what)) >= 0) { ++n; i += what.length(); } return n; }
+                juce::String lastState()
+                {
+                    const juce::ScopedLock sl (lock);
+                    const auto at = text.lastIndexOf ("event: s\ndata: ");
+                    return at < 0 ? juce::String() : text.substring (at + 15).upToFirstOccurrenceOf ("\n\n", false, false);
+                }
+                int port;
+                juce::String token, text;
+                std::vector<std::pair<double, int>> stamps;
+                juce::CriticalSection lock;
+            } liveClient (server.getPort(), token);
+
+            server.start();
+            liveClient.startThread();
+            auto pump = [] (int ms) { const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) ms; while (juce::Time::getMillisecondCounter() < end) juce::MessageManager::getInstance()->runDispatchLoopUntil (5); };
+            pump (600);
+            const bool gotState = liveClient.count ("event: s") >= 1, gotMeters = liveClient.count ("event: m") >= 3;
+            const int before = liveClient.count ("event: s");
+            const double sent = juce::Time::getMillisecondCounterHiRes();
+            cmd ("section", arg ("i", 2));
+            const double cmdDone = juce::Time::getMillisecondCounterHiRes();
+            double arrived = -1.0;
+            for (int i = 0; i < 100 && arrived < 0; ++i)
+            {
+                pump (5);
+                if (liveClient.count ("event: s") > before) arrived = juce::Time::getMillisecondCounterHiRes();
+            }
+            const auto pushed = juce::JSON::parse (liveClient.lastState());
+            const double pushMs = arrived < 0 ? 9999.0 : arrived - sent;
+            auto at = [] (const juce::var& list, int i) { return list.isArray() && i < list.size() ? list[i] : juce::var(); };
+            const auto chords = pushed.getProperty ("chords", {});
+            const bool shapeOk = chords.size() == 4 && at (chords, 1).getProperty ("n", {}).toString() == "G" && (double) at (chords, 1).getProperty ("s", -1.0) == 8.0
+                              && pushed.getProperty ("sections", {}).size() == 3 && (double) at (pushed.getProperty ("sections", {}), 1).getProperty ("s", -1.0) == 16.0
+                              && (double) pushed.getProperty ("beatPos", -1.0) == 32.0 && (int) pushed.getProperty ("section", -1) == 2
+                              && (double) pushed.getProperty ("t", 0.0) > 0.0 && std::abs ((double) pushed.getProperty ("bpm", 0.0) - 120.0) < 0.01
+                              && (int) pushed.getProperty ("bpb", 0) == 4 && (double) pushed.getProperty ("barStart", -1.0) == 32.0;
+            // The phone's clock: laptop time now
+            const auto clock = juce::JSON::parse (call ("GET", "/api/time?t=" + token));
+            const bool clockOk = std::abs ((double) clock.getProperty ("t", 0.0) - juce::Time::getMillisecondCounterHiRes()) < 50.0;
+            // Pan and master
+            juce::String keysId;
+            const auto stNow = state();
+            if (auto* arr = stNow.getProperty ("tracks", {}).getArray()) { for (auto& t : *arr) if ((bool) t.getProperty ("instrument", false)) keysId = t.getProperty ("id", {}).toString(); }
+            else std::cout << "    no tracks in state: " << juce::JSON::toString (stNow, true).substring (0, 300) << std::endl;
+            auto pv = juce::var (new juce::DynamicObject());
+            pv.getDynamicObject()->setProperty ("id", keysId);
+            pv.getDynamicObject()->setProperty ("pan", -0.5);
+            cmd ("pan", pv);
+            cmd ("masterVol", arg ("db", -4.0));
+            auto st = state();
+            float panNow = 0.0f;
+            if (auto* arr = st.getProperty ("tracks", {}).getArray()) for (auto& t : *arr) if (t.getProperty ("id", {}).toString() == keysId) panNow = (float) (double) t.getProperty ("pan", 0.0);
+            const bool mixOk = std::abs (panNow + 0.5f) < 0.01f && std::abs ((double) st.getProperty ("masterDb", 0.0) + 4.0) < 0.05
+                            && at (st.getProperty ("tracks", {}), 0).getProperty ("colour", {}).toString().startsWithChar ('#');
+            liveClient.signalThreadShouldExit();
+            liveClient.waitForThreadToExit (2000);
+            const bool ok = gotState && gotMeters && pushMs < 100.0 && shapeOk && clockOk && mixOk;
+            if (! ok) std::cout << "    got " << liveClient.text.length() << " chars: " << liveClient.text.substring (0, 300).replace ("\n", " | ") << std::endl;
+            if (! ok) std::cout << "    the command itself took " << (cmdDone - sent) << " ms" << std::endl;
+            if (! ok) std::cout << "    state " << gotState << " meters " << gotMeters << " push " << pushMs << " shape " << shapeOk << " clock " << clockOk << " mix " << mixOk << std::endl;
+            std::cout << "  live connection: a change reached the phone in " << juce::String (pushMs, 1) << " ms; chords, sections, tempo and the laptop's clock sent for the phone's own beat clock; meters; pan and master from the phone"
+                      << (ok ? "  ok" : "  FAILED") << std::endl;
+        }
+
+        // 8. The QR code and turning it off
         {
             const auto url = server.urlFor ("192.168.137.1", true);
             const auto qr = QrCode::make (url.toStdString());
@@ -6821,7 +7010,7 @@ namespace RenderTest
             const char* only[] = { "GPS_BAND_REPORT", "GPS_LOAD_REPORT", "GPS_ONLY_AFRICA", "GPS_ONLY_ANALYSER", "GPS_ONLY_ARRANGE", "GPS_ONLY_BAND", "GPS_ONLY_BANDPRO",
                 "GPS_ONLY_BASS", "GPS_ONLY_BREATHS", "GPS_ONLY_BUSES", "GPS_ONLY_CLOSING", "GPS_ONLY_DEESS", "GPS_ONLY_DELAY", "GPS_ONLY_FEEL", "GPS_ONLY_FILES",
                 "GPS_ONLY_GUITAR", "GPS_ONLY_HARMONY", "GPS_ONLY_INSTALL", "GPS_ONLY_KEYCHANGE", "GPS_ONLY_KEYS", "GPS_ONLY_LAPTOP", "GPS_ONLY_LEAK", "GPS_ONLY_LEARN",
-                "GPS_ONLY_LIVELY", "GPS_ONLY_LOOPS", "GPS_ONLY_NAMES", "GPS_ONLY_PERC", "GPS_ONLY_PSALMIST", "GPS_ONLY_RELEASE", "GPS_ONLY_ROLL", "GPS_ONLY_ROOM",
+                "GPS_ONLY_LIVELY", "GPS_ONLY_LOOPS", "GPS_ONLY_NAMES", "GPS_ONLY_ORGAN", "GPS_ONLY_PERC", "GPS_ONLY_PSALMIST", "GPS_ONLY_RELEASE", "GPS_ONLY_ROLL", "GPS_ONLY_ROOM",
                 "GPS_ONLY_SAFETY", "GPS_ONLY_SFZ", "GPS_ONLY_SILENT", "GPS_ONLY_STEP22", "GPS_ONLY_TEMPO", "GPS_ONLY_TIMING", "GPS_ONLY_V120", "GPS_ONLY_VOICE", "GPS_REAL_SFZ" };
             bool otherOnly = false;
             for (auto* n : only) otherOnly = otherOnly || juce::SystemStats::getEnvironmentVariable (n, {}).isNotEmpty();
@@ -7176,6 +7365,12 @@ namespace RenderTest
             return true;
         }
 
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_ORGAN", {}).isNotEmpty())
+        {
+            organTests (engine, folder);
+            return true;
+        }
+
         if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_V120", {}).isNotEmpty())
         {
             safetyTests (engine, folder);
@@ -7296,6 +7491,7 @@ namespace RenderTest
         bandQualityTests();
         breathTests (engine, folder);
         safetyTests (engine, folder);
+        organTests (engine, folder);
         backingTests (engine, folder);
         bandControlTests (engine, folder);
         rollToolsTests();
