@@ -735,12 +735,24 @@ namespace Learn
                     read ("Record: the microphone meter says Too quiet, Good level or Too loud. Aim for Good level before you record. Each marker has \"Record from here\" to sing a line again."),
                 } });
 
+                mod.lessons.push_back ({ "11.36", "The Studio Remote as an app on your phone",
+                    "Install the phone remote with its own icon and window, already paired, one tap away.", 5, "practice:studio",
+                {
+                    read ("On the laptop click Remote, turn it on, then \"Install on the phone...\". Note the address it shows (for example http://192.168.43.120:8765)."),
+                    read ("On the phone, in Chrome, open chrome://flags and search \"Insecure origins treated as secure\". Type that address exactly, choose Enabled, tap Relaunch."),
+                    read ("Open the address (or scan the code) and pair with the 4-digit code. On Songs tap \"Install the app\" (or Chrome's menu, Install app)."),
+                    read ("Open Studio Remote from the home screen: its own window, already paired. Play, Record, sections, mixer and the words work."),
+                    read ("If the laptop is off, the app says \"The Studio is not reachable\". Start the Studio and its remote, then Try again."),
+                    read ("If the Remote window says the address changed, do the Chrome step again with the new address and reinstall the app."),
+                } });
+
                 mod.lessons.push_back ({ "11.35", "Psalmist's Studio remote: everything over Wi-Fi",
                     "Psalmist controls the Studio, sends it your songs and receives the finished ones, with no cable and no WhatsApp.", 6, "practice:studio",
                 {
                     read ("On the laptop click Remote (top right) and turn the remote on. A QR code and a 4-digit code appear."),
                     read ("In Psalmist: More, Studio remote. Scan the code (or type the address and the code). When Chrome asks to reach devices on your network, press Allow."),
                     read ("Psalmist says \"Connected\". Press Play in Psalmist: the Studio plays. Sections, faders, Record and the words work too."),
+                    read ("If Chrome does not let Psalmist in, Psalmist opens the Studio's own phone page instead, already paired and on Songs. Everything works there; \"< Psalmist\" at the top takes you back."),
                     read ("In Psalmist: Studio remote, Songs, \"Choose songs to send\". On the laptop the import window opens with those songs."),
                     read ("In the Studio: Export, \"Send to Psalmist...\", tick \"Send to Psalmist over Wi-Fi too\" and make the file."),
                     read ("In Psalmist: Studio remote, Songs, Receive. The finished song arrives with its tracks to rehearse with and its release details."),

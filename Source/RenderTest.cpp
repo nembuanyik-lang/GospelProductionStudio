@@ -9722,6 +9722,119 @@ namespace RenderTest
                       << (ok ? "  ok" : "  FAILED") << std::endl;
             juce::ignoreUnused (token);
         }
+        // 1.44: Psalmist opens the Studio's own page (#p=CODE&from=psalmist&back=URL); the page pairs with
+        //      ?from=psalmist, the log says so, and the page offers the way back to Psalmist
+        {
+            const auto page = call ("GET", "/");
+            const bool pageOk = page.contains ("hashArgs.get('from') === 'psalmist'") && page.contains ("backToPsalmist")
+                             && page.contains ("'/api/pair' + (fromPsalmist ? '?from=psalmist' : '')") && page.contains ("/^https:\\/\\//");
+            juce::String got;
+            {
+                juce::StreamingSocket s;
+                if (s.connect ("127.0.0.1", server.getPort(), 2000))
+                {
+                    const auto body = "{\"code\":\"" + server.getPairingCode() + "\"}";
+                    const auto msg = "POST /api/pair?from=psalmist HTTP/1.1\r\nHost: 127.0.0.1\r\nUser-Agent: Mozilla/5.0 (Linux; Android 14) Chrome/143.0.0.0 Mobile\r\nContent-Length: "
+                                   + juce::String ((int) body.getNumBytesAsUTF8()) + "\r\n\r\n" + body;
+                    s.write (msg.toRawUTF8(), (int) msg.getNumBytesAsUTF8());
+                    char buf[4096];
+                    for (int i = 0; i < 40; ++i)
+                    {
+                        if (s.waitUntilReady (true, 100) <= 0) { if (got.isNotEmpty()) break; continue; }
+                        const int n = s.read (buf, sizeof (buf), false);
+                        if (n <= 0) break;
+                        got += juce::String::fromUTF8 (buf, n);
+                    }
+                }
+            }
+            juce::Thread::sleep (100);
+            bool logged = false;
+            for (auto& e : server.getLog())
+                logged = logged || (e.route.startsWith ("/api/pair") && e.note.contains ("opened from Psalmist") && e.status == 200 && e.origin.isEmpty());
+            const bool ok = pageOk && got.startsWith ("HTTP/1.1 200") && got.contains ("\"token\"") && logged && server.logText().contains ("opened from Psalmist");
+            std::cout << "  opened from Psalmist: the page reads the code, keeps only an https way back, pairs with from=psalmist; the log says \"opened from Psalmist\""
+                      << (ok ? "  ok" : "  FAILED") << std::endl;
+            if (! ok) std::cout << "    page " << (int) pageOk << ", answer: " << got.substring (0, 60).quoted() << "\n" << server.logText() << std::endl;
+        }
+
+        // 1.45: everything Chrome needs to install the remote as an app
+        {
+            auto get = [&] (const juce::String& path)
+            {
+                juce::MemoryBlock got;
+                juce::StreamingSocket sock;
+                if (sock.connect ("127.0.0.1", server.getPort(), 2000))
+                {
+                    const auto msg = "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+                    sock.write (msg.toRawUTF8(), (int) msg.getNumBytesAsUTF8());
+                    char buf[65536];
+                    for (int i = 0; i < 60; ++i)
+                    {
+                        if (sock.waitUntilReady (true, 100) <= 0) { if (got.getSize() > 0) break; continue; }
+                        const int n = sock.read (buf, sizeof (buf), false);
+                        if (n <= 0) break;
+                        got.append (buf, (size_t) n);
+                    }
+                }
+                return got;
+            };
+            auto headOf = [] (const juce::MemoryBlock& m) { return juce::String::fromUTF8 (static_cast<const char*> (m.getData()), (int) m.getSize()).upToFirstOccurrenceOf ("\r\n\r\n", false, false); };
+            auto pngSide = [] (const juce::MemoryBlock& m) -> int
+            {
+                const auto* d = static_cast<const juce::uint8*> (m.getData());
+                for (size_t i = 0; i + 24 < m.getSize(); ++i)
+                    if (d[i] == 0x89 && d[i + 1] == 'P' && d[i + 2] == 'N' && d[i + 3] == 'G')
+                    {
+                        const int w = (d[i + 16] << 24) | (d[i + 17] << 16) | (d[i + 18] << 8) | d[i + 19];
+                        const int h = (d[i + 20] << 24) | (d[i + 21] << 16) | (d[i + 22] << 8) | d[i + 23];
+                        return w == h ? w : -1;
+                    }
+                return 0;
+            };
+
+            const auto man = juce::JSON::parse (call ("GET", "/manifest.json"));
+            const bool manType = type == "application/manifest+json";
+            int purposeAny = 0, maskable = 0;
+            if (auto* icons = man.getProperty ("icons", {}).getArray())
+                for (auto& ic : *icons)
+                {
+                    if (ic.getProperty ("purpose", {}).toString() == "maskable" && ic.getProperty ("sizes", {}).toString() == "512x512") ++maskable;
+                    if (ic.getProperty ("purpose", {}).toString() == "any") ++purposeAny;
+                }
+            const bool manOk = manType && man.getProperty ("id", {}).toString() == "/" && man.getProperty ("start_url", {}).toString() == "/"
+                            && man.getProperty ("scope", {}).toString() == "/" && man.getProperty ("display", {}).toString() == "standalone"
+                            && man.getProperty ("name", {}).toString() == "Studio Remote" && purposeAny == 2 && maskable == 1;
+
+            const auto i192 = get ("/icon-192.png"), i512 = get ("/icon-512.png"), iMask = get ("/icon-maskable-512.png"), iOld = get ("/icon.png");
+            const bool iconsOk = headOf (i192).contains ("Content-Type: image/png") && pngSide (i192) == 192 && pngSide (i512) == 512
+                              && headOf (iMask).contains ("Content-Type: image/png") && pngSide (iMask) == 512 && pngSide (iOld) == 256;
+
+            const auto sw = get ("/sw.js");
+            const auto swText = juce::String::fromUTF8 (static_cast<const char*> (sw.getData()), (int) sw.getSize());
+            const bool swOk = headOf (sw).startsWith ("HTTP/1.1 200") && headOf (sw).contains ("Content-Type: application/javascript; charset=utf-8")
+                           && headOf (sw).contains ("Cache-Control: no-cache") && swText.contains ("studio-remote-" + juce::String (JUCE_APPLICATION_VERSION_STRING) + "'")
+                           && swText.contains ("url.pathname.startsWith('/api/')) return;") && swText.contains ("skipWaiting") && swText.contains ("clients.claim")
+                           && swText.contains ("3000") && ! swText.contains ("__VERSION__");
+
+            const auto page = call ("GET", "/");
+            const bool pageOk = page.contains ("'serviceWorker' in navigator && window.isSecureContext") && page.contains ("beforeinstallprompt")
+                             && page.contains ("(display-mode: standalone)") && page.contains ("The Studio is not reachable") && page.contains ("Try again")
+                             && page.contains ("Insecure origins treated as secure") && page.contains ("store.get('gpsToken')");
+
+            juce::String from1, from2, from3;
+            const juce::StringArray now { "192.168.1.40", "192.168.137.1" };
+            const bool addrOk = RemoteServer::chooseAddress (now, "192.168.137.1", from1) == "192.168.137.1" && from1.isEmpty()      // last time's still here: kept
+                             && RemoteServer::chooseAddress (now, "192.168.43.120", from2) == "192.168.1.40" && from2 == "192.168.43.120"  // gone: the change is told
+                             && RemoteServer::chooseAddress (now, {}, from3) == "192.168.1.40" && from3.isEmpty()
+                             && server.getPort() == 8765;
+
+            std::cout << "  installable app: manifest (id, start_url, scope, standalone, 192 + 512 + maskable icons), icons " << pngSide (i192) << "/" << pngSide (i512) << "/" << pngSide (iMask)
+                      << ", sw.js (no-cache, cache named " << JUCE_APPLICATION_VERSION_STRING << ", /api/ never cached), the page installs or shows the steps, port 8765, last address kept"
+                      << (manOk && iconsOk && swOk && pageOk && addrOk ? "  ok" : "  FAILED") << std::endl;
+            if (! (manOk && iconsOk && swOk && pageOk && addrOk))
+                std::cout << "    manifest " << (int) manOk << " icons " << (int) iconsOk << " sw " << (int) swOk << " page " << (int) pageOk << " address " << (int) addrOk << std::endl;
+        }
+
         const auto token = juce::JSON::parse (call ("POST", "/api/pair", "{\"code\":\"" + server.getPairingCode() + "\"}")).getProperty ("token", {}).toString();
         auto state = [&] { return juce::JSON::parse (call ("GET", "/api/state?t=" + token)); };
         auto cmd = [&] (const juce::String& c, juce::var args = juce::var (new juce::DynamicObject()))

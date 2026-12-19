@@ -29,6 +29,10 @@ public:
     juce::String getPairingCode() const;
     void newPairingCode();                          // also forgets paired phones
     juce::StringArray getAddresses() const;         // the laptop's Wi-Fi addresses, best first
+    static juce::String manifest();
+    static juce::String serviceWorker();
+    /** 1.45: keep last time's address while the laptop still has it; otherwise the first, and say which one it replaced */
+    static juce::String chooseAddress (const juce::StringArray& addresses, const juce::String& last, juce::String& changedFrom);
     juce::String urlFor (const juce::String& address, bool withCode) const;
     double secondsSincePhoneSeen() const;           // < 0: never
     int  numPairedPhones() const;

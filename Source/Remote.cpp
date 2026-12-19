@@ -137,6 +137,31 @@ juce::StringArray RemoteServer::getAddresses() const
     return best;
 }
 
+// 1.45: the app's description for Chrome (installable: id, scope, standalone, 192 and 512 icons, a maskable one)
+juce::String RemoteServer::manifest()
+{
+    return R"({"id":"/","name":"Studio Remote","short_name":"Studio Remote","description":"Remote for the Gospel Production Studio on my laptop",)"
+           R"("start_url":"/","scope":"/","display":"standalone","orientation":"any","background_color":"#15161b","theme_color":"#15161b","icons":[)"
+           R"({"src":"/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},)"
+           R"({"src":"/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},)"
+           R"({"src":"/icon-maskable-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]})";
+}
+
+juce::String RemoteServer::serviceWorker()
+{
+    return juce::String::fromUTF8 (BinaryData::RemoteSW_js, BinaryData::RemoteSW_jsSize).replace ("__VERSION__", JUCE_APPLICATION_VERSION_STRING);
+}
+
+// 1.45: the installed app belongs to one exact address, so keep the one used last time while the laptop still has it
+juce::String RemoteServer::chooseAddress (const juce::StringArray& addresses, const juce::String& last, juce::String& changedFrom)
+{
+    changedFrom = {};
+    if (last.isNotEmpty() && addresses.contains (last)) return last;
+    if (addresses.isEmpty()) return {};
+    if (last.isNotEmpty()) changedFrom = last;
+    return addresses[0];
+}
+
 juce::String RemoteServer::urlFor (const juce::String& address, bool withCode) const
 {
     return "http://" + address + ":" + juce::String (port) + "/" + (withCode ? "#p=" + getPairingCode() : juce::String());
@@ -223,6 +248,7 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
         if (name == "access-control-request-private-network") note << "private-network check; ";
         if (name == "access-control-request-method") note << "asks for " << value << "; ";
     }
+    if (path.contains ("from=psalmist")) note << "opened from Psalmist; ";
     const auto logId = path.startsWith ("/api/") ? logRequest (from, method, path.upToFirstOccurrenceOf ("?", false, false)
                                                                               + (path.contains ("t=") ? juce::String (" (with key)") : juce::String (" (no key)")),
                                                                origin, browser, note.trimCharactersAtEnd ("; "))
@@ -349,10 +375,26 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
     int status = 200;
     juce::String type = "application/json";
     juce::MemoryBlock out;
+    juce::String cacheControl = "no-store";
     if (path == "/icon.png")
     {
         type = "image/png";
         out.append (BinaryData::icon256_png, (size_t) BinaryData::icon256_pngSize);
+    }
+    // 1.45: what Chrome needs to install the remote as an app (icons and the service worker)
+    else if (path == "/icon-192.png" || path == "/icon-512.png" || path == "/icon-maskable-512.png")
+    {
+        type = "image/png";
+        if (path == "/icon-192.png")      out.append (BinaryData::icon192_png, (size_t) BinaryData::icon192_pngSize);
+        else if (path == "/icon-512.png") out.append (BinaryData::icon512_png, (size_t) BinaryData::icon512_pngSize);
+        else                              out.append (BinaryData::iconmaskable512_png, (size_t) BinaryData::iconmaskable512_pngSize);
+    }
+    else if (path == "/sw.js")
+    {
+        type = "application/javascript; charset=utf-8";
+        cacheControl = "no-cache";
+        const auto js = serviceWorker();
+        out.append (js.toRawUTF8(), js.getNumBytesAsUTF8());
     }
     else
     {
@@ -363,7 +405,7 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
     logResult (logId, status);
     const auto head = "HTTP/1.1 " + juce::String (status) + " " + reason + "\r\n" + cors + "Content-Type: " + type
                     + "\r\nContent-Length: " + juce::String ((int) out.getSize())
-                    + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+                    + "\r\nCache-Control: " + cacheControl + "\r\nConnection: close\r\n\r\n";
     s->write (head.toRawUTF8(), (int) head.getNumBytesAsUTF8());
     s->write (out.getData(), (int) out.getSize());
     s->close();
@@ -503,7 +545,7 @@ juce::String RemoteServer::handle (const juce::String& method, const juce::Strin
     if (path == "/manifest.json")
     {
         type = "application/manifest+json";
-        return R"({"name":"Studio Remote","short_name":"Studio Remote","start_url":"/","display":"standalone","background_color":"#15161b","theme_color":"#15161b","icons":[{"src":"/icon.png","sizes":"256x256","type":"image/png"}]})";
+        return manifest();
     }
 
     if (path == "/api/pair" && method == "POST")
@@ -1030,7 +1072,9 @@ namespace
             };
             newCode.setButtonText ("New code (phones must pair again)");
             newCode.onClick = [this] { server.newPairingCode(); refresh(); };
-            addressBox.onChange = [this] { makeQr(); repaint(); };
+            addressBox.onChange = [this] { StudioEngine::setTextSetting ("remoteLastAddress", addressBox.getText()); makeQr(); repaint(); };
+            installHelp.onClick = [this] { showInstallSteps(); };
+            addAndMakeVisible (installHelp);
             refresh();
             startTimer (1000);
             setSize (1080, 470);
@@ -1043,12 +1087,48 @@ namespace
             const auto chosen = addressBox.getText();
             addressBox.clear (juce::dontSendNotification);
             for (int i = 0; i < addresses.size(); ++i) addressBox.addItem (addresses[i], i + 1);
-            const int keep = addresses.indexOf (chosen);
+            int keep = addresses.indexOf (chosen);
+            if (keep < 0 && server.isOn())
+            {
+                // 1.45: the installed app on the phone belongs to one address; keep last time's while the laptop has it
+                juce::String from;
+                const auto pick = RemoteServer::chooseAddress (addresses, StudioEngine::getTextSetting ("remoteLastAddress", {}), from);
+                if (from.isNotEmpty() && pick.isNotEmpty() && changedFrom.isEmpty()) changedFrom = from;
+                keep = addresses.indexOf (pick);
+                if (pick.isNotEmpty()) StudioEngine::setTextSetting ("remoteLastAddress", pick);
+            }
             addressBox.setSelectedItemIndex (keep >= 0 ? keep : 0, juce::dontSendNotification);
             addressBox.setVisible (server.isOn() && addresses.size() > 1);
             newCode.setVisible (server.isOn());
+            installHelp.setVisible (server.isOn());
+            resized();
             makeQr();
             repaint();
+        }
+
+        // 1.45: the steps to install the remote as an app on an Android phone (Chrome's "insecure origins" setting)
+        static juce::String installSteps (const juce::String& address)
+        {
+            return "Chrome installs apps only from secure (https) addresses. The remote comes from this laptop over plain http, so tell Chrome on the phone to trust this one address:\n\n"
+                   "1. In Chrome on the phone, open chrome://flags\n"
+                   "2. Search \"Insecure origins treated as secure\".\n"
+                   "3. In its box, type exactly:  " + address + "\n    (with http:// and the number after the colon). Choose Enabled.\n"
+                   "4. Tap Relaunch. Chrome restarts.\n"
+                   "5. Open the address (or scan the code), then Chrome's menu > Install app (or the page's \"Install the app\" button).\n\n"
+                   "This is a Chrome developer setting. If the laptop's address changes, do the steps again with the new address and reinstall the app.\n"
+                   "On a phone hotspot or a home router the laptop usually gets the same address each time; the router setting \"address reservation\" (or \"static DHCP\") makes it permanent.";
+        }
+
+        void showInstallSteps()
+        {
+            const auto address = addressBox.getText().isNotEmpty() ? server.urlFor (addressBox.getText(), false).trimCharactersAtEnd ("/") : juce::String ("http://<laptop address>:8765");
+            auto* w = new juce::AlertWindow ("Install the Studio Remote on the phone", installSteps (address), juce::MessageBoxIconType::NoIcon, this);
+            w->addButton ("Copy the address", 1);
+            w->addButton ("Close", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            w->enterModalState (true, juce::ModalCallbackFunction::create ([address] (int r)
+            {
+                if (r == 1) juce::SystemClipboard::copyTextToClipboard (address);
+            }), true);
         }
 
         void makeQr()
@@ -1125,6 +1205,21 @@ namespace
                 g.setFont (studioFont (13.0f, true));
                 g.drawFittedText ("No Wi-Fi found. Connect this laptop to a Wi-Fi network, or turn on its mobile hotspot.", left.removeFromTop (120), juce::Justification::topLeft, 5, 1.0f);
             }
+            {
+                // 1.45: the installed app belongs to one address: say plainly when it changed
+                juce::String warn;
+                if (server.getPort() != 8765) warn << "The address changed because port 8765 was busy (now " << server.getPort() << ").\n";
+                if (changedFrom.isNotEmpty() && changedFrom != addressBox.getText())
+                    warn << "The laptop's address changed from " << changedFrom << " to " << addressBox.getText()
+                         << ". The Studio Remote app on your phone needs the new address: redo the install steps.";
+                if (warn.isNotEmpty())
+                {
+                    left.removeFromTop (8);
+                    g.setColour (juce::Colour (0xffe07a4f));
+                    g.setFont (studioFont (12.0f, true));
+                    g.drawFittedText (warn.trim(), left.removeFromTop (100), juce::Justification::topLeft, 7, 1.0f);
+                }
+            }
 
             r.removeFromLeft (16);
             g.setColour (text);
@@ -1146,7 +1241,7 @@ namespace
             if (addressBox.isVisible()) r.removeFromTop (34);
             g.setColour (textDim);
             g.setFont (studioFont (12.0f));
-            g.drawFittedText ("Tip: on the phone, \"Add to Home screen\" keeps the remote one tap away.", r.removeFromTop (34), juce::Justification::topLeft, 2, 1.0f);
+            r.removeFromTop (34);   // "Install on the phone..." button
             const auto seen = server.secondsSincePhoneSeen();
             g.setColour (seen >= 0.0 && seen < 5.0 ? juce::Colour (0xff5fc77a) : textDim);
             g.setFont (studioFont (13.0f, true));
@@ -1174,7 +1269,9 @@ namespace
             right.removeFromTop (76);
             right.removeFromLeft (246);
             right.removeFromTop (22 + 62 + 24 + 20 + 40);
-            addressBox.setBounds (right.removeFromTop (28).removeFromLeft (220));
+            addressBox.setBounds (right.withHeight (28).withWidth (220));
+            if (addressBox.isVisible()) right.removeFromTop (34);
+            installHelp.setBounds (right.removeFromTop (30).withWidth (220));
         }
 
         static constexpr int logWidth = 420;
@@ -1185,6 +1282,10 @@ namespace
         juce::TextButton onOff, newCode;
         juce::ComboBox addressBox;
         juce::String problem;
+        // the address change stays shown for this whole session, not only the first time the window opens
+        static juce::String& changedFromStore() { static juce::String s; return s; }
+        juce::String& changedFrom = changedFromStore();
+        juce::TextButton installHelp { "Install on the phone..." };
         std::vector<std::vector<bool>> qr;
     };
 }
