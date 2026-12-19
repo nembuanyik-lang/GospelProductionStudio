@@ -195,12 +195,38 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
         }
         if (headEnd >= 0 && (int) data.getSize() >= headEnd + 4 + contentLength) break;
     }
-    if (headEnd < 0) return;
+    const auto from = s->getHostName();
+    if (headEnd < 0)
+    {
+        if (data.getSize() > 0) logResult (logRequest (from, "?", "(an incomplete request)", {}, {}, juce::String ((int) data.getSize()) + " bytes"), 0);
+        return;
+    }
     const auto text = data.toString();
     const auto first = text.upToFirstOccurrenceOf ("\r\n", false, false);
     const auto method = first.upToFirstOccurrenceOf (" ", false, false);
     const auto path = first.fromFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf (" ", false, false);
     const auto body = text.substring (headEnd + 4);
+
+    // 1.43: the Connections log (never the token)
+    juce::String origin, browser, note;
+    for (auto line : juce::StringArray::fromLines (text.substring (0, headEnd)))
+    {
+        const auto name = line.upToFirstOccurrenceOf (":", false, false).trim().toLowerCase();
+        const auto value = line.fromFirstOccurrenceOf (":", false, false).trim();
+        if (name == "origin") origin = value;
+        if (name == "user-agent")
+        {
+            const auto chrome = value.fromFirstOccurrenceOf ("Chrome/", false, false).upToFirstOccurrenceOf (".", false, false);
+            browser = chrome.isNotEmpty() ? "Chrome " + chrome : value.substring (0, 24);
+            if (value.contains ("Android")) browser << " (Android)";
+        }
+        if (name == "access-control-request-private-network") note << "private-network check; ";
+        if (name == "access-control-request-method") note << "asks for " << value << "; ";
+    }
+    const auto logId = path.startsWith ("/api/") ? logRequest (from, method, path.upToFirstOccurrenceOf ("?", false, false)
+                                                                              + (path.contains ("t=") ? juce::String (" (with key)") : juce::String (" (no key)")),
+                                                               origin, browser, note.trimCharactersAtEnd ("; "))
+                                                 : 0;
 
     // ---- 1.42: Psalmist's Studio remote is a secure website on the phone: it may read our answers (CORS),
     //      and Chrome asks once before it reaches the laptop ("Local Network Access")
@@ -211,6 +237,7 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
     if (method == "OPTIONS" && isApi)
     {
         const auto head = "HTTP/1.1 204 No Content\r\n" + cors + "Access-Control-Max-Age: 600\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        logResult (logId, 204);
         s->write (head.toRawUTF8(), (int) head.getNumBytesAsUTF8());
         s->close();
         return;
@@ -222,8 +249,9 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
             if (kv.startsWith ("t=")) return kv.substring (2);
         return juce::String();
     };
-    auto reply = [&s, &cors] (int code, const juce::String& json)
+    auto reply = [this, &s, &cors, logId] (int code, const juce::String& json)
     {
+        logResult (logId, code);
         const juce::String reason = code == 200 ? "OK" : code == 401 ? "Unauthorized" : code == 413 ? "Payload Too Large" : code == 404 ? "Not Found" : "Bad Request";
         const auto head = "HTTP/1.1 " + juce::String (code) + " " + reason + "\r\n" + cors + "Content-Type: application/json\r\nContent-Length: "
                         + juce::String ((int) json.getNumBytesAsUTF8()) + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
@@ -289,6 +317,7 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
         std::unique_ptr<juce::FileInputStream> in (file.existsAsFile() ? file.createInputStream().release() : nullptr);
         if (in == nullptr) { reply (404, R"({"error":"This song is no longer waiting. Send it again from the Studio."})"); return; }
         const auto safeName = file.getFileName().removeCharacters ("\"\\\r\n");
+        logResult (logId, 200);
         const auto head = "HTTP/1.1 200 OK\r\n" + cors + "Content-Type: application/zip\r\nContent-Disposition: attachment; filename=\"" + safeName
                         + "\"\r\nContent-Length: " + juce::String (file.getSize()) + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
         s->write (head.toRawUTF8(), (int) head.getNumBytesAsUTF8());
@@ -307,9 +336,11 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
         const auto token = path.fromFirstOccurrenceOf ("t=", false, false).upToFirstOccurrenceOf ("&", false, false);
         if (tokenOk (token) && liveClients.load() < 4)
         {
+            logResult (logId, 200);
             streamLive (*s, cors);
             return;
         }
+        logResult (logId, 401);
         const juce::String no = "HTTP/1.1 401 Unauthorized\r\n" + cors + "Content-Length: 0\r\nConnection: close\r\n\r\n";
         s->write (no.toRawUTF8(), (int) no.getNumBytesAsUTF8());
         return;
@@ -329,6 +360,7 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
         out.append (reply.toRawUTF8(), reply.getNumBytesAsUTF8());
     }
     const juce::String reason = status == 200 ? "OK" : status == 401 ? "Unauthorized" : status == 429 ? "Too Many Requests" : "Not Found";
+    logResult (logId, status);
     const auto head = "HTTP/1.1 " + juce::String (status) + " " + reason + "\r\n" + cors + "Content-Type: " + type
                     + "\r\nContent-Length: " + juce::String ((int) out.getSize())
                     + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
@@ -977,6 +1009,19 @@ namespace
             addAndMakeVisible (onOff);
             addAndMakeVisible (newCode);
             addAndMakeVisible (addressBox);
+            // 1.43: every request a phone makes, which website sent it, and the answer
+            logBox.setMultiLine (true, false);
+            logBox.setReadOnly (true);
+            logBox.setScrollbarsShown (true);
+            logBox.setFont (juce::Font (juce::FontOptions (12.0f)));
+            logBox.setColour (juce::TextEditor::backgroundColourId, StudioColours::card);
+            logBox.setColour (juce::TextEditor::textColourId, StudioColours::text);
+            logBox.setColour (juce::TextEditor::outlineColourId, StudioColours::cardBorder);
+            addAndMakeVisible (logBox);
+            copyLog.onClick = [this] { juce::SystemClipboard::copyTextToClipboard (server.logText()); copyLog.setButtonText ("Copied"); };
+            clearLog.onClick = [this] { server.clearLog(); logBox.clear(); };
+            addAndMakeVisible (copyLog);
+            addAndMakeVisible (clearLog);
             onOff.onClick = [this]
             {
                 if (server.isOn()) { server.stop(); StudioEngine::setSetting ("remoteOn", 0); }
@@ -988,7 +1033,7 @@ namespace
             addressBox.onChange = [this] { makeQr(); repaint(); };
             refresh();
             startTimer (1000);
-            setSize (640, 470);
+            setSize (1080, 470);
         }
 
         void refresh()
@@ -1016,6 +1061,13 @@ namespace
         void timerCallback() override
         {
             if (addressBox.getNumItems() != server.getAddresses().size()) refresh();
+            const auto text = server.logText();
+            if (text != shownLog)
+            {
+                shownLog = text;
+                logBox.setText (text.isEmpty() ? juce::String ("Nothing yet. When a phone or Psalmist tries to connect, each request appears here (newest at the top).") : text, false);
+                copyLog.setButtonText ("Copy");
+            }
             repaint();
         }
 
@@ -1027,6 +1079,18 @@ namespace
             g.setColour (text);
             g.setFont (studioFont (17.0f, true));
             g.drawText ("Phone remote", r.removeFromTop (26), juce::Justification::centredLeft);
+            {
+                auto logArea = getLocalBounds().reduced (20, 16).removeFromRight (logWidth);
+                g.setColour (text);
+                g.setFont (studioFont (13.5f, true));
+                g.drawText ("Connections", logArea.removeFromTop (26), juce::Justification::centredLeft);
+                g.setColour (textDim);
+                g.setFont (studioFont (11.5f));
+                g.drawFittedText ("Each request from a phone or from Psalmist, the website it came from and the Studio's answer (200 = good, 204 = permission check, 401 = needs pairing). "
+                                  "Nothing here when Psalmist tries? Then the phone's browser stopped it before it reached this laptop.",
+                                  logArea.removeFromTop (44), juce::Justification::topLeft, 3);
+            }
+            r.removeFromRight (logWidth + 16);
             r.removeFromTop (50);   // the on/off button
 
             if (! server.isOn())
@@ -1092,6 +1156,16 @@ namespace
 
         void resized() override
         {
+            {
+                auto logArea = getLocalBounds().reduced (20, 16).removeFromRight (logWidth);
+                logArea.removeFromTop (26 + 46);
+                auto buttons = logArea.removeFromBottom (30);
+                clearLog.setBounds (buttons.removeFromRight (80));
+                buttons.removeFromRight (8);
+                copyLog.setBounds (buttons.removeFromRight (80));
+                logArea.removeFromBottom (8);
+                logBox.setBounds (logArea);
+            }
             auto r = getLocalBounds().reduced (20, 16);
             r.removeFromTop (34);
             onOff.setBounds (r.removeFromTop (34).removeFromLeft (260));
@@ -1103,12 +1177,82 @@ namespace
             addressBox.setBounds (right.removeFromTop (28).removeFromLeft (220));
         }
 
+        static constexpr int logWidth = 420;
+        juce::TextEditor logBox;
+        juce::TextButton copyLog { "Copy" }, clearLog { "Clear" };
+        juce::String shownLog { "-" };
         RemoteServer& server;
         juce::TextButton onOff, newCode;
         juce::ComboBox addressBox;
         juce::String problem;
         std::vector<std::vector<bool>> qr;
     };
+}
+
+//==============================================================================
+//  The Connections log (1.43)
+//==============================================================================
+int RemoteServer::logRequest (const juce::String& from, const juce::String& method, const juce::String& route, const juce::String& origin,
+                              const juce::String& browser, const juce::String& note)
+{
+    const juce::ScopedLock sl (logLock);
+    LogEntry e;
+    e.id = ++logCounter;
+    e.when = juce::Time::getCurrentTime();
+    e.from = from; e.method = method; e.route = route; e.origin = origin; e.browser = browser; e.note = note;
+    requestLog.push_back (e);
+    // Repeated polling of the state is kept to one line, so the other requests stay visible
+    if (requestLog.size() >= 2)
+    {
+        auto& a = requestLog[requestLog.size() - 2];
+        auto& b = requestLog.back();
+        if (a.route == b.route && a.method == b.method && a.origin == b.origin && a.from == b.from && route.startsWith ("/api/state"))
+        {
+            a.when = b.when; a.id = b.id; a.status = 0;
+            requestLog.pop_back();
+        }
+    }
+    while (requestLog.size() > 60) requestLog.erase (requestLog.begin());
+    return e.id;
+}
+
+void RemoteServer::logResult (int id, int status)
+{
+    if (id <= 0) return;
+    const juce::ScopedLock sl (logLock);
+    for (auto it = requestLog.rbegin(); it != requestLog.rend(); ++it)
+        if (it->id == id) { it->status = status; break; }
+}
+
+std::vector<RemoteServer::LogEntry> RemoteServer::getLog() const
+{
+    const juce::ScopedLock sl (logLock);
+    return requestLog;
+}
+
+void RemoteServer::clearLog()
+{
+    const juce::ScopedLock sl (logLock);
+    requestLog.clear();
+}
+
+juce::String RemoteServer::logText() const
+{
+    juce::StringArray lines;
+    const auto log = getLog();
+    for (auto it = log.rbegin(); it != log.rend(); ++it)
+    {
+        // Two short lines: what was asked and the answer; then who asked
+        juce::String l;
+        l << it->when.formatted ("%H:%M:%S") << "  " << it->method << " " << it->route
+          << "  ->  " << (it->status > 0 ? juce::String (it->status) : juce::String ("..."))
+          << "\n          from " << (it->origin.isNotEmpty() ? it->origin : juce::String ("the Studio's own page"))
+          << (it->browser.isNotEmpty() ? ", " + it->browser : juce::String())
+          << ", " << it->from
+          << (it->note.isNotEmpty() ? " [" + it->note + "]" : juce::String());
+        lines.add (l);
+    }
+    return lines.joinIntoString ("\n");
 }
 
 void RemoteServer::showWindow (RemoteServer& s)

@@ -42,6 +42,12 @@ public:
     void refreshNow();                              // rebuilds the state (message thread)
 
     static void showWindow (RemoteServer&);
+
+    // 1.43: what each phone asked, which website sent it and the answer (the Remote window shows it)
+    struct LogEntry { int id = 0; juce::Time when; juce::String from, method, route, origin, browser, note; int status = 0; };
+    std::vector<LogEntry> getLog() const;          // oldest first, the last 60
+    juce::String logText() const;                  // for copying: newest first
+    void clearLog();
     static juce::String commandFor (const juce::String& cmd, const juce::var& args);   // test helper: JSON body
 
 private:
@@ -76,6 +82,13 @@ private:
     std::atomic<bool> listening { false };
     std::shared_ptr<std::atomic<bool>> life = std::make_shared<std::atomic<bool>> (true);
     int port = 0;
+
+    int logRequest (const juce::String& from, const juce::String& method, const juce::String& route, const juce::String& origin,
+                    const juce::String& browser, const juce::String& note);
+    void logResult (int id, int status);
+    mutable juce::CriticalSection logLock;
+    std::vector<LogEntry> requestLog;
+    int logCounter = 0;
 
     mutable juce::CriticalSection lock;
     juce::String stateJson { "{}" }, lyricsJson { "[]" }, songsJson { "[]" }, pin;

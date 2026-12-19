@@ -10079,6 +10079,25 @@ namespace RenderTest
             std::cout << "  the outbox: listed (id, title, size, createdAt), the zip downloaded (" << (int) (zipBack.getSize() / 1024) << " KB), done takes it off the list and the file stays"
                       << (outboxOk ? "  ok" : "  FAILED") << std::endl;
 
+            // 1.43: the Connections log saw each request, the website it came from and the answer; never the key
+            {
+                const auto log = server.getLog();
+                bool options204 = false, state200 = false, noKey401 = false, importSeen = false;
+                for (auto& e : log)
+                {
+                    if (e.origin != "https://psalmist.example") continue;
+                    options204 = options204 || (e.method == "OPTIONS" && e.status == 204);
+                    state200   = state200   || (e.route.startsWith ("/api/state (with key)") && e.status == 200);
+                    noKey401   = noKey401   || (e.route == "/api/state (no key)" && e.status == 401);
+                    importSeen = importSeen || (e.route.startsWith ("/api/psalmist/import") && e.status == 200);
+                }
+                const auto text = server.logText();
+                const bool ok = options204 && state200 && noKey401 && importSeen && ! text.contains (token) && text.contains ("from https://psalmist.example");
+                std::cout << "  Connections log: " << (int) log.size() << " lines (permission check 204, state 200, no key 401, import 200), the website named, the key never shown"
+                          << (ok ? "  ok" : "  FAILED") << std::endl;
+                if (! ok) std::cout << text << std::endl;
+            }
+
             readyZip.deleteFile();
             received.deleteFile();
             if (outboxBefore.isEmpty()) Psalmist::outboxIndexFile().deleteFile();
