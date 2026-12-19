@@ -70,6 +70,109 @@ Built along the way, outside the plan: the drum grid, My Sounds and loops that f
 
 ---
 
+## Psalmist's Studio remote test (1.42.0)
+
+First on the laptop: Remote (top right), turn the phone remote on. Laptop and phone on the same Wi-Fi.
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Import a Psalmist "Send to Studio" file of a song with a Key & Chords reading, choose the reading | The chords sit on the Chord Track in time with the recording; markers show the parts (guessed names end with "?"); a key change appears where Psalmist heard one |
+| 2 | In the Studio change the key, the tempo and some chords, add a key change for the last chorus, export, restore in Psalmist | Psalmist shows the new key and tempo and the Studio's chords on the words, with "[Last Chorus · key of …]"; the song's history in Psalmist still has the earlier version |
+| 3 | Export with Backing track and Alto part ticked, restore in Psalmist | The song shows "Tracks to rehearse with": Finished song, Backing track, Alto part; each plays in Stage mode |
+| 4 | Fill the Release page (artist, songwriters, release date, cover), export, restore in Psalmist | Psalmist's release plan shows "From the Gospel Production Studio" with the credits, the release day is set, and Arrangement, Recording, Mixing and mastering are ticked |
+| 5 | Untick "Recording" in Psalmist, restore the same file again | It stays unticked |
+| 6 | In Psalmist: More > Studio remote, scan the Studio's code (or type the address and code), Allow | "Connected to <laptop name>"; Play, Stop, Record, sections, faders and words work from Psalmist |
+| 7 | In Psalmist: Studio remote > Songs > Choose songs to send | The Studio's Psalmist import window opens on the laptop with those songs |
+| 8 | In the Studio: export a song with "Send to Psalmist over Wi-Fi"; in Psalmist: Songs tab > Receive | The finished song arrives in Psalmist with its tracks and release details, and leaves the list |
+| 9 | Psalmist's Stage mode with "Follow the Studio" on, play the song in the Studio | The words in Psalmist move to each section as the Studio plays it |
+| 10 | The Studio's own phone page (Remote's QR code): Songs, "Send from Psalmist", then "Get the finished song" | The import window opens on the laptop; the waiting finished song downloads |
+
+---
+
+## Psalmist v187 link test (1.41.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Import a Psalmist "Send to Studio" file of a song with a Key & Chords reading, choose the reading | The chords sit on the Chord Track in time with the recording; markers show the parts (guessed names end with "?"); a key change appears where Psalmist heard one |
+| 2 | In the Studio change the key, the tempo and some chords, add a key change for the last chorus, export, restore in Psalmist | Psalmist shows the new key and tempo and the Studio's chords on the words, with "[Last Chorus · key of …]"; the song's history in Psalmist still has the earlier version |
+| 3 | Export with Backing track and Alto part ticked, restore in Psalmist | The song shows "Tracks to rehearse with": Finished song, Backing track, Alto part; each plays in Stage mode |
+| 4 | Fill the Release page (artist, songwriters, release date, cover), export, restore in Psalmist | Psalmist's release plan shows "From the Gospel Production Studio" with the credits, the release day is set, and Arrangement, Recording, Mixing and mastering are ticked |
+| 5 | Untick "Recording" in Psalmist, restore the same file again | It stays unticked |
+| 6 | Phone remote: "Send from Psalmist" with a Psalmist file | The Studio's import window opens with the songs |
+| 7 | Phone remote: "Get the finished song" | The phone downloads the zip; restoring it in Psalmist adds the song and tracks |
+| 8 | A song whose singer slowed down: open it after importing with the reading | The tempo follows the singer (tempo changes on the ruler); the chords stay with the recording to the end |
+| 9 | Export > "Send to Psalmist..." on a song with no recorded voice | Only "The finished song" is offered, with a note that the other tracks need a recorded voice |
+
+Where things are: Export > "Send to Psalmist..." (finished song and tracks to rehearse with); Song Library > Psalmist (import, or send with an MP3); phone remote > Songs ("Send from Psalmist", "Get the finished song"). The lead voice is the track called Lead Vocal (or any track with vocal or voice in its name); choir parts are the tracks Harmony and choir stacks made.
+
+---
+
+## Synthesizer test (1.40.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | + Track > Bright Electric Piano (DX7 style); play soft, then hard | Bell-like electric piano; harder is brighter, with a ding |
+| 2 | Its window (double-click the track name) > Sound > Bright Piano (M1 style) | A bright, cutting piano; the controls change to suit it |
+| 3 | + Track > Synthesizer: pads; hold a chord, move Brightness and Space | A wide, lush pad; darker / brighter, drier / bigger |
+| 4 | Synthesizer: plucks and arps; short notes | Plucked notes with an echo in time with the song |
+| 5 | Synthesizer: lead; overlap two notes | Only one note sounds and it glides to the second |
+| 6 | Band... with Amapiano worship, Bass row Sound: Log Drum (amapiano) and 808 | The bass line is a sliding, knocking log drum |
+| 7 | Band... Bass row Synth Bass, Organ row Synthesizer: pads, Piano row DX7 piano | Each player uses its synth sound |
+
+---
+
+## Orchestra packs test (1.39.0)
+
+First run "Build sound packs" in GitHub Actions once (it adds the three VSCO 2 packs to the release "sounds-v1"). Its log says, for each section, how many recordings it found, e.g. "violins (sustain): 54 regions" or "not found, left out". If anything is left out, send me that part of the log. A pack that cannot be made is skipped; the other packs are still published.
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Sounds: Orchestral Strings, Brass and Woodwinds (VSCO 2) | Listed with their size; Download installs them |
+| 2 | + Track > Orchestra > String Section (VSCO 2), hold a chord for 10 seconds | Low notes are cellos and basses, high notes violins; the chord keeps sounding |
+| 3 | Strings: slow swell (VSCO 2) | The chord rises in slowly and fades slowly |
+| 4 | Band... > Organ row > Sound: String Section (VSCO 2), Make the band | The long chords are played by the strings |
+| 5 | Brass Stabs and Pizzicato Strings | Short notes, no hanging tail |
+| 6 | Melody player: Flute (VSCO 2) | Plays the intro and answers on the flute |
+
+---
+
+## More band styles test (1.38.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | A new song at 65 BPM, press Band... | The style box already shows Worship ballad |
+| 2 | Style "Modern worship (driving 8ths)", Make the band | Steady 8th bass, ride and floor tom, big strums |
+| 3 | Style "Reggae praise (one drop)" | Kick only on beat three; piano and guitar on the off-beats |
+| 4 | Time signature 3/4, Band... | Gospel waltz, 3/4 hymn and 3/4 worship can be chosen; the band plays in 3 |
+| 5 | Neo-soul, Gospel funk, Two-step, South African, Amapiano, Zouk | Each sounds different; verses lighter than choruses |
+
+---
+
+## Mixing tools test (1.37.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Add effect > Channel EQ on any track | Six bands with a gold curve; each starting point changes the curve |
+| 2 | Add effect > Classic compressor, play drums | "Turning down" moves; Smooth / Punchy / Glue sound different; Mix 40 % keeps the natural hits |
+| 3 | Tape warmth on bass or drums, Drive up | Fuller and rounder, not much louder |
+| 4 | Punch on drums: Attack +, then Ring - | Hits sharper / shorter |
+| 5 | Stereo width on a pad: 150 %, then 0 % | Wider / mono; the bass stays in the middle |
+
+---
+
+## Flex Time test (1.36.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Right-click a recording > "Flex Time (move notes and words)..." | A marker appears at the start of each note or word, over the waveform and the bar grid |
+| 2 | Drag one marker earlier, press Play | That note is heard earlier; the notes around it are unchanged; its attack is crisp |
+| 3 | Select several markers, "Line up selected" at 100 % and at 60 % | They go onto the grid / part of the way |
+| 4 | Double-click where a marker is missing; right-click a marker | A marker is added / removed |
+| 5 | Open the pitch editor on the same recording and change a note | The moved timing stays |
+| 6 | Clip menu > "Back to the timing as played" | The recording is exactly as played |
+
+---
+
 ## Vocal Part 3 test (1.35.0)
 
 | # | Test | Pass when |

@@ -4,7 +4,7 @@
 # =============================================================================
 cmake_minimum_required(VERSION 3.22)
 
-project(GospelProductionStudio VERSION 1.35.0 LANGUAGES C CXX)
+project(GospelProductionStudio VERSION 1.42.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -92,6 +92,7 @@ target_sources(GospelProductionStudio PRIVATE
     Source/QrCode.cpp
     Source/Remote.cpp
     Source/PadPlugin.cpp
+    Source/SynthPlugin.cpp
     Source/MelodyTools.cpp
     Source/TempoMap.cpp
     Source/MidiFiles.cpp
@@ -107,6 +108,9 @@ target_sources(GospelProductionStudio PRIVATE
     Source/PitchEditor.cpp
     Source/VocalDelayPlugin.cpp
     Source/VocalRiderPlugin.cpp
+    Source/Flex.cpp
+    Source/FlexEditor.cpp
+    Source/MixTools.cpp
     Source/SectionMix.cpp
     Source/RoomReverbPlugin.cpp
     Source/SfzFiles.cpp
