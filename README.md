@@ -70,6 +70,17 @@ Built along the way, outside the plan: the drum grid, My Sounds and loops that f
 
 ---
 
+## Connections log test (1.43.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Remote (top right), turn it on; scan the code with the phone's camera and open the Studio's phone page | "Connections" lists the phone's requests ("from the Studio's own page", Chrome version, answer 200) |
+| 2 | In Psalmist: More > Studio remote, type the address and code | Either nothing new appears (the phone's browser stopped Psalmist before it reached the laptop) or Psalmist's lines appear "from https://…" with their answers |
+| 3 | Press Copy, paste into a message | The lines are there, newest first; the pairing key never appears |
+| 4 | Clear | The list empties |
+
+---
+
 ## Psalmist's Studio remote test (1.42.0)
 
 First on the laptop: Remote (top right), turn the phone remote on. Laptop and phone on the same Wi-Fi.
