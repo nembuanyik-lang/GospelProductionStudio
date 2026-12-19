@@ -70,6 +70,121 @@ Built along the way, outside the plan: the drum grid, My Sounds and loops that f
 
 ---
 
+## Vocal Part 3 test (1.35.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Harmony and choir stacks > "Gospel trio", 1 singer, on a recording with a fast run | The harmony follows each step of the run in the key; the words are clear |
+| 2 | Harmonies over rich chords (maj9, 7) on the Chord Track | No clashing seconds between the parts (they sing root, third, fifth) |
+| 3 | Vocal chain on a vocal track | Four effects: Vocal EQ, De-esser, Vocal level rider, Vocal compressor |
+| 4 | Open the Vocal level rider and play | The bar moves green on soft words, orange on strong ones |
+| 5 | A new song's Delay track | It is a Vocal echo: in time with the tempo, quieter while the voice sings |
+| 6 | Arm an audio track and sing too loud into the microphone | A red bar says "Too loud" at the top; a very quiet take says to turn the gain up |
+
+---
+
+## Pitch editor test (1.34.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Right-click a vocal recording > "Fix the notes (pitch editor)..." | After "Studying the whole recording", the sung notes appear as bars with the pitch line through them |
+| 2 | Double-click an out-of-tune note, press Play | The bar moves onto the nearest note of the key; a moment later you hear it in tune |
+| 3 | Drag a note up two rows (Alt: small steps) | The note is heard two semitones higher, with its vibrato |
+| 4 | Select a shaky note, Straighten 60 % | The pitch line through it gets steadier |
+| 5 | "Correct all to the key" at 70 %, "Blue notes are OK" ticked | Every note moves most of the way to the key; blue notes stay |
+| 6 | Close and open the editor again | Your changes are still there; the clip menu shows "[on]" |
+| 7 | Clip menu > "Back to the notes as sung" | The recording is exactly as you sang it |
+| 8 | Clip menu > "Tune the whole recording to the key..." | The editor opens with every note already corrected |
+
+---
+
+## Overdub test (1.33.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Loop 2 bars, R on a drum track, Overdub on, press Record | After the count-in the loop goes round and round; the display shows LAYER 1, 2, 3... |
+| 2 | Play a kick in pass 1, a snare in pass 2 | The kick plays back in pass 2 while you add the snare; both are in one clip under the loop |
+| 3 | Stop, then Undo once | Only the last layer comes off |
+| 4 | "Line up each layer: To 1/16 notes" | Notes land on the 1/16 grid; "As played" keeps your timing |
+| 5 | Overdub on with an audio (voice) track armed, press Record | It records takes as usual and says why |
+| 6 | Overdub off | Record works exactly as before |
+
+---
+
+## Vocal sound test (1.32.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Right-click a vocal track > Vocal chain > "Lead vocal: warm worship" | Three effects appear in order: Vocal EQ, De-esser, Vocal compressor; the voice goes to the reverb |
+| 2 | Open the Vocal EQ, choose a starting point, move Presence and Air | The gold curve changes with each control; the words come forward with Presence |
+| 3 | Open the Vocal compressor and play a sung part | "Catching peaks" moves only on loud notes; "Smoothing" moves gently; the voice does not get louder or quieter when you turn the controls (the level is given back) |
+| 4 | Turn Warmth from 0 to 10 | The voice gets fuller and rounder, not louder |
+| 5 | Play a bright high note and an S word through the De-esser | "Turning the S down" moves on the S, not on the bright note |
+| 6 | Vocal chain menu | Two new chains: "Lead vocal: powerful singer" and "Recorded on a laptop microphone" |
+
+---
+
+## Played parts test (1.31.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Record chords on a piano track with the MIDI keyboard (no pedal), stop | "Make your playing flow?" appears; "Pedal and connect" makes the chords join smoothly and the last chord ring out |
+| 2 | Right-click a played MIDI clip > "Add sustain pedal" / "Connect the notes" / "Remove the sustain pedal" | Each works; Undo takes it back |
+| 3 | After recording, with no chords on the Chord Track | "Find the chords you played?" puts them on the Chord Track; the palette shows them |
+| 4 | Empty Chord Track + a played part, press Band... | It first offers to find the chords, then opens the Band window |
+| 5 | Make the band with "Leave out what I played myself" ticked | The band does not add its piano on your piano track; it plays the other parts; the message says what was left to you |
+| 6 | Press "Hide" on the chord palette | The palette folds away, the tracks use the whole width; the gold "Palette" button on the Chords row brings it back |
+
+---
+
+## Tracks and keys test (1.30.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Right-click a track > "Duplicate this track (with its notes and recordings)" | "<name> (copy)" just below, with the same clips, sound, effects, volume, pan and colour |
+| 2 | "Duplicate this track, empty" | The copy has the sound and effects but no clips |
+| 3 | Right-click the organ > "Copy its sound and effects", right-click the piano > "Paste the sound and effects of Organ" | The piano track now plays the organ with its effects, its notes unchanged |
+| 4 | Paste them onto a voice track | Only the effects are added |
+| 5 | Select a clip, press the right arrow; Shift + right arrow | It moves one grid step; one bar |
+| 6 | Up / down arrows | The track above / below is selected and kept on screen |
+| 7 | Ctrl+X on a clip, then Ctrl+V | The clip is cut and pasted at the playhead |
+| 8 | Home / End | The playhead goes to the start / the end of the song |
+
+---
+
+## Dynamics test (1.29.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Right-click Verse 1's label > "Levels in this section..." > strings slider to the left > Done | The strings are softer only in Verse 1; a tag on the strings track shows the change; the Mixer fader did not move |
+| 2 | Same window: a track slider far left | That track is silent in that section only |
+| 3 | Right-click a track name > "Levels per section..." | One slider per section for that track |
+| 4 | Move or copy that section (1.28 tools) | Its levels move or copy with it |
+| 5 | "All back to normal" | The track sounds as before everywhere |
+| 6 | Right-click a section > "The band in this section" > Soft, then Make the band | The band plays lighter and quieter there; "Stops": the band rests there; "Full": it plays like a chorus |
+| 7 | Ctrl+click two clips, drag one | Both move together; Undo puts them back |
+| 8 | Shift+drag a box over empty space across several clips | They are all selected |
+| 9 | With several selected: Delete / Ctrl+C then Ctrl+V / Ctrl+D | All removed / all pasted at the playhead on their own tracks / all duplicated after |
+| 10 | Ctrl+A | Every clip selected |
+
+---
+
+## Copy and paste test (1.28.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Scroll down through many tracks | The ruler, Sections and Chords rows stay at the top; the tracks scroll under them |
+| 2 | Right-click Verse 1's label > "Copy this section to the end of the song" | A new Verse at the end with the same chords, band, notes and recordings |
+| 3 | Right-click a section > "Copy this section after..." > Chorus 1 | The copy is right after Chorus 1; everything after it moved later |
+| 4 | Drag across bar numbers 9 to 12 | Bars 9-12 shown in gold |
+| 5 | Ctrl+C, click bar 17, Ctrl+V | The 4 bars are pasted at bar 17, the rest moved later; Undo takes it away |
+| 6 | Select bars, press Delete | The bars are empty (chords, notes, recordings gone), the section labels stay |
+| 7 | Right-click inside the gold > "Delete these bars" | The bars are gone and the rest of the song moves earlier |
+| 8 | Right-click a section > "Copy the chords only", right-click another > "Paste the copied chords here" | The second section has the first one's chords |
+| 9 | Click a section label, then Ctrl+D | The section is duplicated straight after itself |
+
+---
+
 ## Professional tools test (1.27.0)
 
 | # | Test | Pass when |

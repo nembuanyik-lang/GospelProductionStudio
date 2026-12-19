@@ -4,7 +4,7 @@
 # =============================================================================
 cmake_minimum_required(VERSION 3.22)
 
-project(GospelProductionStudio VERSION 1.27.0 LANGUAGES C CXX)
+project(GospelProductionStudio VERSION 1.35.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -97,6 +97,17 @@ target_sources(GospelProductionStudio PRIVATE
     Source/MidiFiles.cpp
     Source/Folders.cpp
     Source/CrashReport.cpp
+    Source/RangeEdit.cpp
+    Source/TrackTools.cpp
+    Source/PlayFeel.cpp
+    Source/VocalEqPlugin.cpp
+    Source/VocalCompPlugin.cpp
+    Source/Overdub.cpp
+    Source/PitchEdit.cpp
+    Source/PitchEditor.cpp
+    Source/VocalDelayPlugin.cpp
+    Source/VocalRiderPlugin.cpp
+    Source/SectionMix.cpp
     Source/RoomReverbPlugin.cpp
     Source/SfzFiles.cpp
     Source/Arrange.cpp
