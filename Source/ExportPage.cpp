@@ -7,6 +7,7 @@
 #include "MasterPlugin.h"
 #include "StudioEngine.h"
 #include "StudioLookAndFeel.h"
+#include "Psalmist.h"
 
 using namespace StudioColours;
 
@@ -95,7 +96,10 @@ ExportPage::ExportPage (te::Edit& e, const juce::String& title) : edit (e), song
     midiButton.setTooltip ("The notes of every instrument track, the band and the chords as a standard MIDI file (.mid), "
                            "for another studio, a musician or a notation program. Tempo changes, time signatures, key and sections come too.");
     midiButton.onClick = [this] { exportMidi(); };
-    for (auto* b : { &folderButton, &openButton, &exportButton, &stopButton, &releaseButton, &midiButton })
+    psalmistButton.setTooltip ("The finished song for your Psalmist app: final key, tempo and chords, the release details, "
+                               "the MP3 and tracks to rehearse with (backing track, choir parts...)");
+    psalmistButton.onClick = [this] { sendToPsalmist(); };
+    for (auto* b : { &folderButton, &openButton, &exportButton, &stopButton, &releaseButton, &midiButton, &psalmistButton })
     {
         b->setWantsKeyboardFocus (false);
         addAndMakeVisible (b);
@@ -152,6 +156,7 @@ void ExportPage::updateEnabled()
                                 (juce::Component*) &formatBox, (juce::Component*) &rateBox, (juce::Component*) &titleEditor,
                                 (juce::Component*) &artistEditor, (juce::Component*) &folderButton, (juce::Component*) &exportButton })
         c->setEnabled (! busy);
+    psalmistButton.setEnabled (! busy && psalmistLibrary != nullptr);
     stopButton.setVisible (busy);
     progressBar.setVisible (busy);
 
@@ -305,16 +310,18 @@ void ExportPage::resized()
     r.removeFromTop (compact ? 4 : 8);
 
     auto bottom = r.removeFromBottom (compact ? 34 : 40);
+    auto statusRow = r.removeFromBottom (22);              // the result gets a line of its own (1.41: more buttons below)
     exportButton.setBounds (bottom.removeFromLeft (140));
     bottom.removeFromLeft (10);
     stopButton.setBounds (bottom.removeFromLeft (80));
     releaseButton.setBounds (bottom.removeFromRight (juce::jmin (270, juce::jmax (0, bottom.getWidth() - 10))));
     bottom.removeFromRight (8);
     midiButton.setBounds (bottom.removeFromRight (juce::jmin (110, juce::jmax (0, bottom.getWidth() - 10))));
+    bottom.removeFromRight (8);
+    psalmistButton.setBounds (bottom.removeFromRight (juce::jmin (150, juce::jmax (0, bottom.getWidth() - 10))));
     bottom.removeFromLeft (10);
-    progressBar.setBounds (bottom.removeFromLeft (juce::jmin (300, bottom.getWidth() / 2)).reduced (0, 6));
-    bottom.removeFromLeft (10);
-    status.setBounds (bottom);
+    progressBar.setBounds (bottom.removeFromLeft (juce::jmax (0, bottom.getWidth())).reduced (0, 6));
+    status.setBounds (statusRow);
 
     note.setBounds (r);
 }
@@ -353,4 +360,200 @@ void ExportPage::exportMidi()
                                     : (report.isNotEmpty() ? report : juce::String ("No instrument tracks with notes to save.")), juce::dontSendNotification);
         if (n > 0) file.revealToUser();
     });
+}
+
+//==============================================================================
+//  Send to Psalmist (1.41): the finished song, complete, with tracks to rehearse with
+namespace
+{
+    class PsalmistChoice final : public juce::Component
+    {
+    public:
+        PsalmistChoice (const std::vector<Psalmist::Rehearsal>& choices, std::function<void (std::vector<int>, bool)> done)
+            : onDone (std::move (done))
+        {
+            master.setButtonText (Mp3Encoder::isAvailable() ? "The finished song (MP3)" : "The finished song (WAV)");
+            master.setToggleState (true, juce::dontSendNotification);
+            master.setEnabled (false);
+            addAndMakeVisible (master);
+            const auto saved = juce::StringArray::fromTokens (StudioEngine::getTextSetting ("psalmistTracks", "backing"), ",", "");
+            for (auto& c : choices)
+            {
+                auto* t = toggles.add (new juce::ToggleButton (c.label));
+                t->setToggleState (saved.contains (c.kind + (c.part.isNotEmpty() ? ":" + c.part : juce::String())), juce::dontSendNotification);
+                addAndMakeVisible (t);
+                keys.add (c.kind + (c.part.isNotEmpty() ? ":" + c.part : juce::String()));
+            }
+            for (auto* b : { &makeButton, &cancelButton }) addAndMakeVisible (b);
+            // 1.42: straight to the phone, for Psalmist's Studio remote (Songs, Receive)
+            wifi.setToggleState (StudioEngine::getSetting ("psalmistWifi", 1) != 0, juce::dontSendNotification);
+            addAndMakeVisible (wifi);
+            makeButton.setColour (juce::TextButton::buttonColourId, gold);
+            makeButton.setColour (juce::TextButton::textColourOffId, header);
+            makeButton.onClick = [this]
+            {
+                std::vector<int> chosen;
+                juce::StringArray remember;
+                for (int i = 0; i < toggles.size(); ++i)
+                    if (toggles[i]->getToggleState()) { chosen.push_back (i); remember.add (keys[i]); }
+                StudioEngine::setTextSetting ("psalmistTracks", remember.joinIntoString (","));
+                StudioEngine::setSetting ("psalmistWifi", wifi.getToggleState() ? 1 : 0);
+                auto cb = onDone;
+                const bool overWifi = wifi.getToggleState();
+                close();
+                if (cb) cb (chosen, overWifi);
+            };
+            cancelButton.onClick = [this] { close(); };
+            setSize (520, 236 + 30 * (toggles.size() + 1) + (choices.empty() ? 40 : 0));
+            noVoices = choices.empty();
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (background);
+            auto r = getLocalBounds().reduced (20, 16);
+            g.setColour (StudioColours::text);
+            g.setFont (studioFont (16.0f, true));
+            g.drawText ("Send to Psalmist", r.removeFromTop (24), juce::Justification::centredLeft);
+            g.setColour (textDim);
+            g.setFont (studioFont (12.5f));
+            g.drawFittedText ("The song goes as finished here: its key, tempo and chords, the words and the release details. "
+                              "Choose the tracks to rehearse with; each becomes a file your phone plays in Stage mode.",
+                              r.removeFromTop (48), juce::Justification::topLeft, 3);
+            if (noVoices)
+                g.drawFittedText ("Backing track, choir parts and guide vocal need a recorded voice (a track called Lead Vocal, or harmonies).",
+                                  r.withTrimmedTop (30 * (toggles.size() + 1) + 8).removeFromTop (36), juce::Justification::topLeft, 2);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (20, 16);
+            r.removeFromTop (24 + 52);
+            master.setBounds (r.removeFromTop (30));
+            for (auto* t : toggles) t->setBounds (r.removeFromTop (30));
+            auto buttons = getLocalBounds().reduced (20, 16).removeFromBottom (34);
+            wifi.setBounds (getLocalBounds().reduced (20, 16).withTrimmedBottom (44).removeFromBottom (28));
+            cancelButton.setBounds (buttons.removeFromRight (90));
+            buttons.removeFromRight (8);
+            makeButton.setBounds (buttons.removeFromRight (190));
+        }
+
+    private:
+        void close() { if (auto* dw = findParentComponentOfClass<juce::DialogWindow>()) dw->exitModalState (0); }
+
+        std::function<void (std::vector<int>, bool)> onDone;
+        juce::ToggleButton wifi { "Send to Psalmist over Wi-Fi too (in Psalmist: Studio remote, Songs, Receive)" };
+        juce::ToggleButton master { "The finished song (MP3)" };
+        juce::OwnedArray<juce::ToggleButton> toggles;
+        juce::StringArray keys;
+        juce::TextButton makeButton { "Make the file for Psalmist" }, cancelButton { "Cancel" };
+        bool noVoices = false;
+    };
+}
+
+void ExportPage::sendToPsalmist()
+{
+    if (psalmistLibrary == nullptr || (job != nullptr && job->isRunning())) return;
+    juce::Component::SafePointer<ExportPage> safe (this);
+    juce::DialogWindow::LaunchOptions o;
+    o.dialogTitle = "Send to Psalmist";
+    o.content.setOwned (new PsalmistChoice (Psalmist::rehearsalChoices (edit), [safe] (std::vector<int> chosen, bool overWifi)
+    {
+        if (safe != nullptr)
+            juce::MessageManager::callAsync ([safe, chosen, overWifi] { if (safe != nullptr) safe->runPsalmistExport (chosen, overWifi); });
+    }));
+    o.componentToCentreAround = getTopLevelComponent();
+    o.dialogBackgroundColour = background;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = false;
+    o.resizable = false;
+    o.launchAsync();
+}
+
+void ExportPage::runPsalmistExport (std::vector<int> chosen, bool overWifi)
+{
+    const auto choices = Psalmist::rehearsalChoices (edit);
+    auto o = gatherOptions();
+    o.what = Exporter::What::custom;
+    o.format = Mp3Encoder::isAvailable() ? Exporter::Format::mp3Small : Exporter::Format::wav16;   // small: for the phone
+    o.sampleRate = 44100.0;
+    o.folder = folder().getChildFile ("For Psalmist");
+    const auto title = o.title.isEmpty() ? songTitle : o.title;
+
+    std::vector<std::pair<juce::String, juce::String>> kinds;       // kind, part, in the order of the steps
+    o.custom.push_back ({ "the finished song", title, {}, true, false });
+    kinds.push_back ({ "master", {} });
+    for (auto i : chosen)
+    {
+        if (! juce::isPositiveAndBelow (i, (int) choices.size())) continue;
+        auto& c = choices[(size_t) i];
+        o.custom.push_back ({ c.label.upToFirstOccurrenceOf (" (", false, false).toLowerCase(),
+                              title + " - " + c.label.upToFirstOccurrenceOf (" (", false, false), c.tracks, c.isMix, ! c.isMix });
+        kinds.push_back ({ c.kind, c.part });
+    }
+
+    juce::Component::SafePointer<ExportPage> safe (this);
+    Exporter::Job::Callbacks cb;
+    cb.progress = [safe] (const juce::String& text, float p)
+    {
+        if (safe == nullptr) return;
+        safe->progress = p;
+        safe->status.setText (text + "...", juce::dontSendNotification);
+    };
+    cb.finished = [safe, kinds, overWifi] (juce::Result r, const juce::Array<juce::File>& files, const juce::StringArray&)
+    {
+        if (safe == nullptr) return;
+        safe->progress = 1.0;
+        juce::String message;
+        juce::File made;
+        if (r.wasOk() && safe->psalmistLibrary != nullptr)
+        {
+            if (const auto* song = safe->psalmistLibrary->find (safe->psalmistSongId))
+            {
+                std::vector<Psalmist::Track> tracks;
+                for (int i = 0; i < files.size() && i < (int) kinds.size(); ++i)
+                    tracks.push_back ({ files[i], kinds[(size_t) i].first, kinds[(size_t) i].second });
+                const auto fin = Psalmist::collectFinished (safe->edit, *song);
+                const auto res = Psalmist::exportSong (*song, *safe->psalmistLibrary, tracks, Psalmist::defaultExportFolder(), &fin);
+                if (res.error.isNotEmpty()) message = res.error;
+                else
+                {
+                    made = res.file;
+                    if (overWifi) Psalmist::addToOutbox (res.file, song->title);
+                    safe->status.setText ("Ready for Psalmist: " + res.file.getFileName(), juce::dontSendNotification);
+                    safe->status.setColour (juce::Label::textColourId, good);
+                }
+            }
+        }
+        else
+            message = r.getErrorMessage();
+
+        if (message.isNotEmpty())
+        {
+            safe->status.setText (message, juce::dontSendNotification);
+            safe->status.setColour (juce::Label::textColourId, warn);
+        }
+        else if (made.existsAsFile())
+        {
+            juce::AlertWindow::showAsync (juce::MessageBoxOptions{}
+                .withIconType (juce::MessageBoxIconType::NoIcon)
+                .withTitle ("Ready for Psalmist")
+                .withMessage ("The finished song and " + juce::String (files.size()) + (files.size() == 1 ? " track are" : " tracks are") + " in:\n" + made.getFileName()
+                              + (overWifi ? juce::String ("\n\nIt is waiting for Psalmist over the Wi-Fi: in Psalmist, Studio remote, Songs, Receive.")
+                                          : juce::String ("\n\nSend the file to the phone (WhatsApp, Google Drive or a cable) and restore it in Psalmist."))
+                              + "\n\nPsalmist takes this version of the song and keeps the earlier one in the song's history.")
+                .withButton ("Show the file", 1)
+                .withButton ("Close", 0)
+                .withAssociatedComponent (safe->getTopLevelComponent()),
+                [made] (int result) { if (result == 1) made.revealToUser(); });
+        }
+        juce::MessageManager::callAsync ([safe] { if (safe != nullptr) { safe->job.reset(); safe->updateEnabled(); } });
+    };
+
+    job = std::make_unique<Exporter::Job> (edit, o, cb);
+    status.setColour (juce::Label::textColourId, gold);
+    status.setText ("Starting...", juce::dontSendNotification);
+    progress = 0.0;
+    job->start();
+    updateEnabled();
 }

@@ -297,6 +297,14 @@ input[type=range]{flex:1;accent-color:var(--gold)}
     </div>
     <div class="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="find" placeholder="Find a song" aria-label="Find a song" oninput="renderSongs()"></div>
     <div class="songs scroll" id="songs"></div>
+    <div class="card" style="margin-bottom:12px;padding:12px 14px;flex:none">
+      <div style="font-size:14px;font-weight:700;margin-bottom:8px">Psalmist</div>
+      <div style="display:flex;gap:8px">
+        <label class="chip" style="flex:1;display:flex;align-items:center;justify-content:center;text-align:center;cursor:pointer;color:var(--text)" id="psSend">Send from Psalmist<input type="file" accept=".zip,.json,application/zip,application/json" style="display:none" onchange="sendFromPsalmist(this)" aria-label="Send from Psalmist"></label>
+        <button class="chip" style="flex:1;display:flex;align-items:center;justify-content:center;color:var(--text)" onclick="getFinished()" id="psGet">Get the finished song</button>
+      </div>
+      <div class="sub" style="font-size:12px;margin-top:8px" id="psInfo">Send from Psalmist: choose the file Psalmist saved with "Send to Studio".</div>
+    </div>
     <div class="card" style="margin-bottom:12px;padding:10px 14px;flex:none">
       <div class="set"><span style="flex:none">Display timing</span><input type="range" min="-200" max="200" step="10" id="nudge" aria-label="Display timing" oninput="setNudge(this.value)"><span id="nudgev" style="width:62px;text-align:right;font-variant-numeric:tabular-nums">0 ms</span></div>
     </div>
@@ -532,6 +540,39 @@ window.addEventListener('resize', () => { trackSig = ''; if (S.tracks) buildMixe
 async function loadSongs() {
   try { const r = await api('/api/songs'); songs = await r.json(); renderSongs(); } catch (e) {}
 }
+// ---- Psalmist (1.42): the file from Psalmist to the Studio, the finished song back ----
+let psNewest = null;
+async function sendFromPsalmist(input) {
+  const f = input.files && input.files[0];
+  input.value = '';
+  if (!f || !token) return;
+  $('psInfo').textContent = 'Sending ' + f.name + '…';
+  try {
+    const r = await fetch('/api/psalmist/import?t=' + token, { method: 'POST', body: f, headers: { 'Content-Type': 'application/octet-stream' } });
+    const j = await r.json().catch(() => ({}));
+    $('psInfo').textContent = r.ok ? (j.message || 'Sent.') : (j.error || 'It did not arrive. Try again.');
+    toast(r.ok ? 'Sent to the Studio' : 'Not sent');
+  } catch (e) { $('psInfo').textContent = 'Not connected to the laptop.'; toast('Not connected'); }
+}
+async function psalmistInfo() {
+  try {
+    const r = await api('/api/psalmist/outbox'); if (!r.ok) return;
+    const list = await r.json();
+    psNewest = list.length ? list[0] : null;
+    if (psNewest) $('psInfo').textContent = 'Waiting for Psalmist: ' + psNewest.title + ' (' + (psNewest.size / 1048576).toFixed(1) + ' MB). Get it, then restore it in Psalmist.';
+  } catch (e) {}
+}
+async function getFinished() {
+  if (!token) return;
+  if (!psNewest) await psalmistInfo();
+  if (!psNewest) { toast('Nothing waiting'); $('psInfo').textContent = 'No finished song is waiting. In the Studio: Export, Send to Psalmist, "Send to Psalmist over Wi-Fi".'; return; }
+  const a = document.createElement('a');
+  a.href = '/api/psalmist/outbox/' + encodeURIComponent(psNewest.id) + '?t=' + token;
+  a.download = '';
+  document.body.appendChild(a); a.click(); a.remove();
+  toast('Downloading…');
+}
+
 function renderSongs() {
   const q = $('find').value.trim().toLowerCase(), openId = S.song ? S.song.id : '';
   const cols = { Idea: '#8c8f99', Written: '#5b9be0', Arranged: '#a98be0', Recording: '#e07a4f', Recorded: '#e0b04f', Mixed: '#5fc77a', Released: '#5fc77a' };
@@ -659,7 +700,7 @@ document.querySelectorAll('#nav button').forEach(btn => btn.onclick = () => {
   buzz();
   document.querySelectorAll('#nav button').forEach(x => x.classList.toggle('on', x === btn));
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === 't-' + btn.dataset.t));
-  if (btn.dataset.t === 'songs') loadSongs();
+  if (btn.dataset.t === 'songs') { loadSongs(); psalmistInfo(); }
   if (btn.dataset.t === 'mixer') { trackSig = ''; buildMixer(); }
   if (btn.dataset.t === 'lyrics') { const on = document.querySelector('.ls.on'); if (on) on.scrollIntoView({ block: 'center' }); }
 });

@@ -13,7 +13,7 @@ namespace te = tracktion;
 //==============================================================================
 namespace Exporter
 {
-    enum class What   { mix = 0, stems, loop };
+    enum class What   { mix = 0, stems, loop, custom };
     enum class Format { mp3High = 0, mp3Small, wav16, wav24 };
 
     struct Options
@@ -25,6 +25,16 @@ namespace Exporter
         bool stemsWithSharedFx = true;     // stems: each track's share of the shared reverb and delay
         juce::String title, artist;
         juce::File folder;
+
+        // What::custom (1.41, tracks to rehearse with): each a file of its own from the tracks given
+        struct Custom
+        {
+            juce::String label, fileName;           // fileName without the extension
+            juce::Array<te::Track*> tracks;         // what plays (empty: everything)
+            bool isMix = true;                      // with the Master's effects
+            bool normalise = false;                 // even loudness (a part alone is otherwise quiet)
+        };
+        std::vector<Custom> custom;
     };
 
     juce::String formatName (Format);
@@ -61,6 +71,7 @@ namespace Exporter
             juce::Array<te::Track*> tracks;      // empty: everything
             juce::File finalFile;
             bool isMix = true;
+            bool normalise = false;
         };
 
         void startStep();

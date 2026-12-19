@@ -55,6 +55,14 @@ public:
     }
 
     void flush()   { editor.flush(); }
+
+    // 1.41: a Psalmist file that came from the phone remote: the usual import window
+    void importPsalmistFile (const juce::File& file)
+    {
+        juce::Component::SafePointer<LibraryPage> safe (this);
+        PsalmistWindow::importFile (listPanel.getPsalmistButton(), library, file,
+                                    [safe] (const juce::String& id) { if (safe != nullptr) { safe->listPanel.refresh(); safe->listPanel.selectSong (id); } });
+    }
     void selectSong (const juce::String& id)   { listPanel.selectSong (id); }
 
     std::function<void (const juce::String& id)> onOpenInStudio, onSongDeleted;

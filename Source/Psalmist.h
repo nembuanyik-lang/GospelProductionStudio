@@ -23,7 +23,11 @@ class StudioEngine;
 //  and choose "Add what's missing".
 //
 //  Psalmist itself is not changed. The formats follow Psalmist v138
-//  (psalmist-backup.json, recordings/index.json, setlist files).
+//  (psalmist-backup.json, recordings/index.json, setlist files), and since
+//  1.41 Psalmist v187: chord-readings.json (Key & Chords readings timed to the
+//  song's recording) coming in; the finished song going out (final key,
+//  tempo and chords as a chord chart, the "studio" details and tracks to
+//  rehearse with, part "studio-send").
 //==============================================================================
 namespace Psalmist
 {
@@ -43,6 +47,9 @@ namespace Psalmist
         juce::String id, title, summary;   // summary: "G major · 76 BPM · chords · melody · 2 recordings"
         juce::String studioId;             // the Studio song made from it before (empty: new)
         std::vector<Recording> recordings;
+        juce::var reading;                 // the Key & Chords reading's "summary" (1.41), or void
+        juce::String readingAudio;         // the song's own recording in the zip (recordings/audio-<id>.*), or empty
+        bool hasChart = false;             // chords in the chord chart or the Melody Writer
     };
 
     struct Package
@@ -66,7 +73,33 @@ namespace Psalmist
         bool updated = false;              // the song was already in the Studio
     };
 
-    ImportResult importSong (Package&, const IncomingSong&, SongLibrary&);
+    // useReading: chords and parts from the Key & Chords reading, timed to the song's recording (1.41)
+    ImportResult importSong (Package&, const IncomingSong&, SongLibrary&, bool useReading = false);
+
+    //==========================================================================
+    //  Psalmist's Key & Chords reading (1.41): chord-readings.json "summary"
+    //==========================================================================
+    struct Reading
+    {
+        bool valid = false;
+        double bpm = 0.0, downbeatSec = 0.0;
+        int meter = 4;
+        juce::String key;                                // "A major"
+        struct KeyAt { double beat = 0.0; juce::String key; };
+        struct ChordAt { double at = 0.0, beat = 0.0, beats = 0.0; juce::String name; bool mine = false; };
+        struct Part { juce::String name; bool guessed = false; int fromBar = 0, bars = 0, barsEach = 0, times = 1; };
+        std::vector<KeyAt> keys;
+        std::vector<ChordAt> chords;
+        std::vector<Part> parts;
+    };
+    Reading parseReading (const juce::var& summary);
+
+    // Puts the reading on a song: tempo (following the singer if needed), time signature, key changes,
+    // chords on the Chord Track and a marker at each part. Returns where beat 0 of the reading falls in
+    // the recording (seconds): the recording is placed that much earlier so it lines up with bar 1.
+    double applyReading (te::Edit&, const Reading&, const Theory::Key& songKey);
+    // The song's recording on a track, lined up so 'startSec' of the file sits on bar 1 beat 1
+    void placeRecording (te::AudioTrack&, const juce::File& audio, double startSec);
 
     //==========================================================================
     //  What the song becomes (also used by the tests)
@@ -101,10 +134,79 @@ namespace Psalmist
     //==========================================================================
     //  Sending a song back to Psalmist
     //==========================================================================
-    struct ExportResult { juce::File file; juce::String error; bool changed = false; bool withAudio = false; };
+    struct ExportResult { juce::File file; juce::String error; bool changed = false; bool withAudio = false; int tracks = 0; };
 
-    // audio: an MP3 (or WAV) of the finished song to include, or {} for none
+    //==========================================================================
+    //  The finished work (1.41): what the Studio made of the song
+    //==========================================================================
+    struct Finished
+    {
+        bool valid = false;
+        double beatsPerBar = 4.0;
+        struct ChordAt { double beat = 0.0, beats = 0.0; juce::String name; };
+        struct KeyAt { double beat = 0.0; juce::String key; };       // "D major"
+        struct SectionAt { double start = 0.0, end = 0.0; juce::String name; };
+        std::vector<ChordAt> chords;
+        std::vector<KeyAt> keyChanges;                   // after the start (the start key is the song's key)
+        std::vector<SectionAt> sections;
+        bool hasArrangement = false, hasVocals = false, mastered = false;
+
+        juce::var toVar() const;
+        static Finished fromVar (const juce::var&);
+    };
+    Finished collectFinished (te::Edit&, const Song&);
+    void saveFinished (te::Edit&, const Song&, const juce::File& songFolder);   // on every save of the song
+    Finished loadFinished (const juce::File& songFolder);
+
+    // The chord chart Psalmist shows: chords in brackets in the words, a label per section,
+    // "[Last Chorus · key of D]" where the key changes
+    juce::String chordChartFor (const Song&, const Finished&);
+    // "Bbmaj7", "D/F#", "C#m7b5" (plain letters Psalmist reads)
+    juce::String chordName (const Theory::Chord&, const Theory::Key&);
+
+    // A track to rehearse with (A4): kind "master", "backing", "instrumental", "part" (with part), "guide"
+    struct Track { juce::File file; juce::String kind, part; };
+
+    // tracks: the finished song ("master") and the rehearsal tracks to include
+    // fresh: the finished work just collected from the open song (else the last one saved is used)
+    ExportResult exportSong (const Song&, const SongLibrary&, const std::vector<Track>& tracks, const juce::File& outFolder,
+                             const Finished* fresh = nullptr, juce::int64 nowMs = 0);
+    // Older call: one finished MP3 (or none)
     ExportResult exportSong (const Song&, const SongLibrary&, const juce::File& audio, const juce::File& outFolder);
+
+    // The "studio" object (A3)
+    juce::var studioDetails (const Song&, const Finished&, bool masterIncluded, juce::int64 exportedAt);
+    juce::String memoId (const juce::String& psalmistSongId, const juce::String& kind, const juce::String& part, juce::int64 exportedAt);
+
+    // The newest file made for Psalmist
+    juce::File newestExport();
+
+    //==========================================================================
+    //  The outbox (1.42): finished songs waiting for Psalmist's Studio remote over Wi-Fi
+    //==========================================================================
+    struct OutboxItem { juce::String id, title; juce::File file; juce::int64 size = 0, createdAt = 0; };
+    juce::String addToOutbox (const juce::File& zip, const juce::String& title);    // returns the id
+    std::vector<OutboxItem> outbox();                                                // newest first; files that are gone are left out
+    juce::File outboxFile (const juce::String& id);
+    bool removeFromOutbox (const juce::String& id);                                  // the file stays in the export folder
+    juce::File outboxIndexFile();
+    // How many songs a Psalmist file holds (0: not a Psalmist file)
+    int countSongs (const juce::File&);
+    // Set by the app: saves the open song first, so its finished work is current
+    extern std::function<void()> beforeExport;
+
+    //==========================================================================
+    //  Tracks to rehearse with (1.41): which tracks each one is made from
+    //==========================================================================
+    struct Rehearsal
+    {
+        juce::String kind, part, label;                  // label: "Backing track (no lead voice)"
+        juce::Array<te::Track*> tracks;                  // what plays
+        bool isMix = true;                               // with the Master's mastering
+    };
+    std::vector<Rehearsal> rehearsalChoices (te::Edit&);
+    bool isVocalTrack (te::AudioTrack&);                 // a voice: no instrument, a vocal name or a harmony part
+    bool isLeadVocal (te::AudioTrack&);
 
     juce::File defaultExportFolder();
     juce::String keyToPsalmist (const juce::String& studioKey);     // "G major" -> "G", "E minor" -> "Em"

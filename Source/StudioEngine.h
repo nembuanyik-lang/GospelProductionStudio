@@ -69,6 +69,7 @@ public:
     // Called just before the current song is closed: screens must let go of its
     // clips, tracks and plugins here (they are deleted right after).
     std::function<void()> onEditAboutToChange;
+    std::function<void()> onSaved;                              // after the open song is saved (1.41: its finished work for Psalmist)
     void autosaveIfChanged();
 
     // Versions and recovery (Steps 43-44)

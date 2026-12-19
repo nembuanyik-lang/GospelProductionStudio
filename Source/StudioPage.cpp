@@ -202,8 +202,9 @@ StudioPage::StudioPage (StudioEngine& e, SongLibrary& lib)
         if (ed == nullptr || song == nullptr || onShowPage == nullptr)
             return;
         engine.save();
-        onShowPage ("Export  " + juce::String::fromUTF8 ("\xc2\xb7") + "  " + song->title,
-                    std::make_unique<ExportPage> (*ed, song->title));
+        auto page = std::make_unique<ExportPage> (*ed, song->title);
+        page->setPsalmistSong (&library, songId);
+        onShowPage ("Export  " + juce::String::fromUTF8 ("\xc2\xb7") + "  " + song->title, std::move (page));
     };
     addAndMakeVisible (exportButton);
 

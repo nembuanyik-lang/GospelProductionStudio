@@ -67,6 +67,42 @@ namespace Grooves
                 { ride,      "x-xx-xx-xx-x" },
                 { pedalHat,  "---x-----x--" } } },
 
+            // ---- More gospel and worship (1.38) --------------------------------
+            { "Modern worship (driving 8ths)", "4/4", 4, 4, 4, {
+                { kick,      "x---x---x---x---" },
+                { snare,     "----X-------X---" },
+                { ride,      "x-o-x-o-x-o-x-o-" },
+                { floorTom,  "o---o---o---o---" } } },
+
+            { "Worship build (toms)",     "4/4", 4, 4, 4, {
+                { kick,      "x-------x-------" },
+                { rim,       "----x-------x---" },
+                { floorTom,  "x---o---x---o-o-" },
+                { closedHat, "o-o-o-o-o-o-o-o-" } } },
+
+            { "Neo-soul gospel",          "4/4", 4, 4, 4, {
+                { kick,      "x-----xx--x-----" },
+                { snare,     "----X--g-g--X-g-" },
+                { closedHat, "x-ox-ox-x-ox-oxo" } } },
+
+            { "Gospel funk",              "4/4", 4, 4, 4, {
+                { kick,      "x--x--x---x-x---" },
+                { snare,     "----X--g-g--X--g" },
+                { closedHat, "xoxoxoxoxoxoxo-o" },
+                { openHat,   "--------------x-" } } },
+
+            { "Reggae one drop",          "4/4", 4, 4, 4, {
+                { kick,      "--------x-------" },
+                { rim,       "--------x-------" },
+                { closedHat, "x-o-x-o-x-o-x-o-" },
+                { openHat,   "--------------o-" } } },
+
+            { "Gospel two-step",          "4/4", 4, 4, 3, {
+                { kick,      "x-----x-----" },
+                { snare,     "---X-----X--" },
+                { closedHat, "x-ox-ox-ox-o" },
+                { pedalHat,  "---x-----x--" } } },
+
             { "Fill: toms (1 bar)",       "4/4", 4, 4, 4, {
                 { snare,     "x-x-x-x---------" },
                 { highTom,   "--------xx------" },
@@ -223,6 +259,40 @@ namespace Grooves
                 { kick,      "x-----x-----" },
                 { snare,     "---X-----X--" },
                 { closedHat, "Xxxxxxxxxxxx" } } },
+
+            // ---- 3/4 (1.38) ------------------------------------------------------
+            { "Gospel waltz (3/4)",       "3/4", 3, 4, 4, {
+                { kick,      "x-----------" },
+                { rim,       "----x---x---" },
+                { closedHat, "x-o-x-o-x-o-" } } },
+
+            { "3/4 hymn (soft)",          "3/4", 3, 4, 4, {
+                { kick,      "x-----------" },
+                { rim,       "----o---o---" },
+                { ride,      "o---o---o---" } } },
+
+            { "3/4 worship (driving)",    "3/4", 3, 4, 4, {
+                { kick,      "x-------x-x-" },
+                { snare,     "----X-------" },
+                { closedHat, "x-x-x-x-x-x-" } } },
+
+            // ---- Southern Africa and the Caribbean (1.38) ------------------------
+            { "South African praise",     "Southern Africa", 4, 4, 4, {
+                { kick,      "x---x---x---x---" },
+                { snare,     "----X-------X---" },
+                { closedHat, "--x---x---x---x-" },
+                { shaker,    "oooooooooooooooo" } } },
+
+            { "Amapiano (log drum)",      "Southern Africa", 4, 4, 4, {
+                { kick,      "x---x---x---x---" },
+                { clap,      "----x-------x---" },
+                { lowTom,    "x--x--x---x-x---" },
+                { shaker,    "oxoooxoooxoooxoo" } } },
+
+            { "Zouk",                     "Caribbean", 4, 4, 4, {
+                { kick,      "x---x---x---x---" },
+                { rim,       "x--x--x---x-x---" },
+                { closedHat, "-x-x-x-x-x-x-x-x" } } },
         };
         return list;
     }

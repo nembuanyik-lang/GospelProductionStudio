@@ -2,6 +2,7 @@
 #include "Denoise.h"
 #include "AudioEdit.h"
 #include "WavFiles.h"
+#include "Flex.h"
 #include <tracktion_engine/3rd_party/signalsmith-stretch/signalsmith-stretch.h>
 
 namespace PitchEdit
@@ -233,6 +234,8 @@ namespace PitchEdit
     {
         if (isEdited (clip))
             return juce::File (clip.state[srcId].toString());
+        if (Flex::isEdited (clip))                      // 1.36: the notes before the timing was moved
+            return Flex::recordingAsPlayed (clip);
         auto f = clip.getOriginalFile();
         if (! f.existsAsFile() && clip.edit.editFileRetriever)
         {
@@ -312,10 +315,20 @@ namespace PitchEdit
         }
         if (! tmp.moveFileTo (dest)) { report = "The corrected recording could not be saved."; return false; }
 
-        const auto previous = isEdited (clip) ? clip.getOriginalFile() : juce::File();
+        const auto flexed = Flex::isEdited (clip);
+        const auto previous = isEdited (clip) ? (flexed ? Flex::recordingAsPlayed (clip) : clip.getOriginalFile()) : juce::File();
+        const auto oldHeard = clip.getOriginalFile();
         clip.state.setProperty (srcId, source.getFullPathName(), um);
         clip.state.setProperty (notesId, juce::JSON::toString (juce::var (list), true), um);
         clip.getSourceFileReference().setToFile (dest, te::SourceFileReference::PathStyle::chooseBest, false);
+        if (flexed)
+        {
+            // 1.36: the timing moved with Flex Time is put back on the corrected notes
+            juce::String flexReport;
+            Flex::reapply (clip, dest, flexReport);
+            if (oldHeard != clip.getOriginalFile() && oldHeard.getParentDirectory().getFileName() == "Flex")
+                oldHeard.deleteFile();
+        }
         AudioEdit::prepare (clip);
         // The file made last time is not used any more (if it is still open, it stays: no harm)
         if (previous.existsAsFile() && previous != source && previous != dest && previous.getParentDirectory() == folder)
@@ -333,7 +346,14 @@ namespace PitchEdit
         clip.state.removeProperty (srcId, um);
         clip.state.removeProperty (notesId, um);
         if (source.existsAsFile())
+        {
             clip.getSourceFileReference().setToFile (source, te::SourceFileReference::PathStyle::chooseBest, false);
+            if (Flex::isEdited (clip))
+            {
+                juce::String flexReport;                // the moved timing stays, on the notes as sung
+                Flex::reapply (clip, source, flexReport);
+            }
+        }
     }
 
     void forget (te::WaveAudioClip& clip)

@@ -98,36 +98,42 @@ juce::String instrumentForProgram (int program, bool drums)
 {
     if (drums) return "drums";
     const auto p = juce::jlimit (0, 127, program);
-    auto pick = [] (std::initializer_list<const char*> installedNames, const char* fallback)
+    auto pick = [] (std::initializer_list<const char*> installedNames, const char* fallback, const char* packed = nullptr)
     {
+        // An orchestra pack instrument first, when its pack is downloaded (1.39)
+        if (packed != nullptr)
+            if (auto* c = Instruments::find (packed); c != nullptr && SoundPacks::isInstalled (c->pack))
+                return juce::String (packed);
         const auto id = installed (installedNames);
         return id.isNotEmpty() ? id : juce::String (fallback);
     };
-    if (p == 4 || p == 5)  return "rhodes";                                   // electric pianos
+    if (p == 5)            return "dx7Piano";                                 // "Electric Piano 2" is the DX7 FM piano
+    if (p == 4)            return "rhodes";                                   // electric pianos
     if (p <= 7)            return "grand";                                    // pianos, harpsichord, clavinet
     if (p <= 15)           return "rhodes";                                   // bells, vibes, marimba: a soft keys sound
     if (p == 19 || p == 20) return pick ({ "Church Organ (pipes, full)" }, "organ");
     if (p <= 23)           return "organ";
     if (p <= 25)           return "guitarNylon";
     if (p <= 31)           return "guitar";
+    if (p == 38 || p == 39) return "synthBass";
     if (p <= 39)           return "bassGospel";
-    if (p == 40 || p == 41) return pick ({ "Violins", "String Section" }, "pad");
-    if (p == 42 || p == 43) return pick ({ "Cellos", "String Section" }, "pad");
-    if (p == 45)           return pick ({ "String Section (pizzicato)" }, "pad");
-    if (p <= 51)           return pick ({ "String Section" }, "pad");
+    if (p == 40 || p == 41) return pick ({ "Violins", "String Section" }, "pad", "violins");
+    if (p == 42 || p == 43) return pick ({ "Cellos", "String Section" }, "pad", "cellos");
+    if (p == 45)           return pick ({ "String Section (pizzicato)" }, "pad", "pizzicato");
+    if (p <= 51)           return pick ({ "String Section" }, "pad", "strings");
     if (p <= 54)           return pick ({ "Choir (aahs)" }, "pad");
-    if (p == 56 || p == 59) return pick ({ "Trumpets (long notes)", "Brass Section (long notes)" }, "rhodes");
-    if (p == 57)           return pick ({ "Trombones", "Brass Section (long notes)" }, "rhodes");
-    if (p == 60)           return pick ({ "French Horns", "Brass Section (long notes)" }, "pad");
-    if (p <= 63)           return pick ({ "Brass Section (stabs)", "Brass Section (long notes)" }, "rhodes");
+    if (p == 56 || p == 59) return pick ({ "Trumpets (long notes)", "Brass Section (long notes)" }, "rhodes", "brass");
+    if (p == 57)           return pick ({ "Trombones", "Brass Section (long notes)" }, "rhodes", "brass");
+    if (p == 60)           return pick ({ "French Horns", "Brass Section (long notes)" }, "pad", "frenchHorn");
+    if (p <= 63)           return pick ({ "Brass Section (stabs)", "Brass Section (long notes)" }, "rhodes", "brassStabs");
     if (p == 64)           return pick ({ "Soprano Sax", "Alto Sax" }, "rhodes");
     if (p == 65)           return pick ({ "Alto Sax", "Tenor Sax" }, "rhodes");
     if (p == 66)           return pick ({ "Tenor Sax", "Alto Sax" }, "rhodes");
     if (p == 67)           return pick ({ "Baritone Sax", "Tenor Sax" }, "bassGospel");
-    if (p == 68 || p == 69) return pick ({ "Oboe", "Clarinet", "Flute (solo)" }, "rhodes");
-    if (p == 70 || p == 71) return pick ({ "Clarinet", "Oboe", "Flute (solo)" }, "rhodes");
-    if (p <= 79)           return pick ({ "Flute (solo)", "Flutes (section)" }, "rhodes");
-    if (p <= 87)           return "studioKeys";                                // synth leads
+    if (p == 68 || p == 69) return pick ({ "Oboe", "Clarinet", "Flute (solo)" }, "rhodes", "oboe");
+    if (p == 70 || p == 71) return pick ({ "Clarinet", "Oboe", "Flute (solo)" }, "rhodes", "clarinet");
+    if (p <= 79)           return pick ({ "Flute (solo)", "Flutes (section)" }, "rhodes", "flute");
+    if (p <= 87)           return "synthLead";                                 // synth leads
     if (p <= 95)           return "pad";                                       // synth pads
     if (p <= 103)          return "pad";                                       // effects
     if (p <= 111)          return "guitarNylon";                               // sitar, banjo, kalimba...
@@ -139,6 +145,13 @@ int programForInstrument (const juce::String& id, const juce::String& trackName)
 {
     const auto n = (id.startsWith ("sfz:") ? nameForId (id) : id + " " + trackName).toLowerCase();
     auto has = [&n] (const char* w) { return n.contains (w); };
+    // The synthesizer (1.40)
+    if (has ("dx7")) return 5;
+    if (has ("m1piano")) return 1;
+    if (has ("synthbass") || has ("logdrum")) return 38;
+    if (has ("synthlead")) return 81;
+    if (has ("synthpluck")) return 84;
+    if (n.startsWith ("synth ")) return 90;
     if (has ("rhodes") || has ("electric piano") || has ("wurli")) return 4;
     if (has ("church organ") || has ("pipe")) return 19;
     if (has ("organ")) return 16;

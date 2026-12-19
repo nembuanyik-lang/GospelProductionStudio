@@ -717,7 +717,7 @@ namespace Learn
                     read ("The button counts the megabytes. When it is done the piano is unpacked on this computer and put on your track by itself."),
                     read ("Instruments from elsewhere: download, unzip ALL of it into a folder that will stay, then Change instrument > \"Load an SFZ instrument...\" and choose the .sfz file."),
                     read ("Play softly and hard: good SFZ pianos have several recordings for each loudness. Volume, Tone, Release and Touch in the Instrument window work as for the built-in pianos."),
-                    read ("Next time it is in the list under \"SFZ instruments (your downloads)\". For a ballad, add VSCO 2 strings on a new track (\"+ Track\" > \"SFZ instrument\") and hold long chords under the piano."),
+                    read ("Next time it is in the list under \"SFZ instruments (your downloads)\". For a ballad, the Orchestral Strings (VSCO 2) pack in Sounds gives held strings (lesson 11.32)."),
                     read ("Trumpets, horns, strings and choir: in the same list, \"Orchestra: brass, strings, choir, flutes\" (1.3 GB once). After it installs, choose Trumpets, Brass Section (stabs), String Section, Choir (aahs)... on any track. Play harder for brighter brass. The same download has Flute, Flutes, Clarinet, Oboe and a church pipe organ."),
                     read ("Saxophones: \"Saxophones (MTG)\" in the same list (110 MB): Tenor, Alto, Soprano, Baritone. A pad needs no download: Change instrument > Worship Pad, and hold whole chords."),
                     read ("Licences: CC0 and public domain need nothing; CC BY means you name the creator in your song notes when you publish."),
@@ -733,6 +733,79 @@ namespace Learn
                     read ("Lyrics shows the words of the section you are in, with the chord now and the next chord. A+ makes the words bigger."),
                     read ("Mixer: drag a fader to turn the band down, the knob to pan, M and S to mute and solo; the click volume is at the bottom. Turn the phone sideways to see every track."),
                     read ("Record: the microphone meter says Too quiet, Good level or Too loud. Aim for Good level before you record. Each marker has \"Record from here\" to sing a line again."),
+                } });
+
+                mod.lessons.push_back ({ "11.35", "Psalmist's Studio remote: everything over Wi-Fi",
+                    "Psalmist controls the Studio, sends it your songs and receives the finished ones, with no cable and no WhatsApp.", 6, "practice:studio",
+                {
+                    read ("On the laptop click Remote (top right) and turn the remote on. A QR code and a 4-digit code appear."),
+                    read ("In Psalmist: More, Studio remote. Scan the code (or type the address and the code). When Chrome asks to reach devices on your network, press Allow."),
+                    read ("Psalmist says \"Connected\". Press Play in Psalmist: the Studio plays. Sections, faders, Record and the words work too."),
+                    read ("In Psalmist: Studio remote, Songs, \"Choose songs to send\". On the laptop the import window opens with those songs."),
+                    read ("In the Studio: Export, \"Send to Psalmist...\", tick \"Send to Psalmist over Wi-Fi too\" and make the file."),
+                    read ("In Psalmist: Studio remote, Songs, Receive. The finished song arrives with its tracks to rehearse with and its release details."),
+                } });
+
+                mod.lessons.push_back ({ "11.34", "Psalmist and the Studio: from your phone and back",
+                    "Your song comes from Psalmist with its recording and chords timed to it; the finished song goes back with its tracks to rehearse with.", 7, "practice:library",
+                {
+                    read ("On the phone, in Psalmist, choose the song and \"Send to Studio\". Psalmist saves a file."),
+                    read ("Still on the phone, open the Studio remote (scan the code under Remote on the laptop), go to Songs, tap \"Send from Psalmist\" and choose that file. The import window opens on the laptop."),
+                    read ("Choose \"Chords from Psalmist's Key & Chords reading\" and Import. Open the song in the Studio: your recording, the chords in time with it, a marker for each part."),
+                    read ("Make it yours: change the key, the tempo, the chords; add a key change for the last chorus; make the band; record; mix and master."),
+                    read ("Export, \"Send to Psalmist...\": tick Backing track and your choir parts, then \"Make the file for Psalmist\"."),
+                    read ("On the phone: Remote, Songs, \"Get the finished song\", then restore it in Psalmist. The song shows your final chords, and \"Tracks to rehearse with\" plays in Stage mode."),
+                } });
+
+                mod.lessons.push_back ({ "11.33", "The synthesizer: modern sounds for your songs",
+                    "Synth pads, plucks, synth bass, the amapiano log drum and the bright DX7 and M1 pianos, all built in.", 6, "practice:studio",
+                {
+                    read ("+ Track > \"Bright Electric Piano (DX7 style)\". Play a soft chord, then a hard one: harder is brighter, with a glassy ding. This is the electric piano of countless gospel ballads."),
+                    read ("Double-click the track name to open its window. In Sound, try \"Bright Piano (M1 style)\": a cutting piano that sits on top of a busy praise band."),
+                    read ("+ Track > \"Synthesizer: plucks and arps\". Play short notes on the Worship Pluck: the echo answers in time with your song. Turn Echo up or down."),
+                    read ("Under a worship chorus, choose Sound > Pads > Supersaw Praise Pad and hold the chords. Lower Brightness until it sits behind the piano."),
+                    read ("For amapiano: Band... > style Amapiano worship, Bass row > Sound: Log Drum (amapiano) and 808. Make the band: the bass line is the sliding log drum."),
+                    read ("Bass and lead sounds play one note at a time: overlap two notes and the second glides from the first. Glide sets how slowly."),
+                } });
+
+                mod.lessons.push_back ({ "11.32", "Real strings under your worship",
+                    "Recorded string sections that hold a chord as long as the song needs, with a slow swell for ballads.", 5, "practice:studio",
+                {
+                    read ("Click Sounds, find \"Orchestral Strings (VSCO 2)\" and press Download. It is downloaded once."),
+                    read ("Open your song, press Band..., and in the Organ row's Sound box choose \"Strings: slow swell (VSCO 2)\". Press Make the band and play the chorus: the strings rise in under the piano."),
+                    read ("Hold one chord for two bars: the strings keep sounding, they do not stop when the recording ends."),
+                    read ("Want them on their own track? + Track > Orchestra > String Section (VSCO 2). Play low notes (cellos and basses) with your left hand and the melody high (violins) with your right."),
+                    read ("Keep them felt, not heard: turn the Strings track down until you only miss them when you mute them."),
+                } });
+
+                mod.lessons.push_back ({ "11.31", "More band styles: choose the feel of your song",
+                    "The band now plays modern worship, neo-soul, gospel funk, reggae, two-step, South African, amapiano, zouk and three styles in 3/4.", 5, "practice:studio",
+                {
+                    read ("Open your song and press Band.... The first time, the style suits your tempo: at 65 BPM, Worship ballad."),
+                    read ("Try \"Worship build (toms)\" for a slow song that grows: the floor tom pulses, the piano plays on each beat in the chorus. Press Make the band and play the chorus."),
+                    read ("Now try \"Neo-soul gospel\" at 70-90 BPM: lazy 16ths and ghost notes. Hear how the same chords feel completely different."),
+                    read ("A hymn in 3 (Amazing Grace)? Set the Time signature to 3/4 first. Then choose \"Gospel waltz (3/4)\" or \"3/4 hymn\": bass on one, piano on two and three."),
+                    read ("Not sure? Read the line under the Style box: it tells you the feel and the tempo each style is written for."),
+                } });
+
+                mod.lessons.push_back ({ "11.30", "Mixing tools: EQ, compression, tape, punch, width",
+                    "The five tools engineers use on almost every mix, each with a starting point to learn from.", 7, "practice:studio",
+                {
+                    read ("Drums: add Punch (\"Drums: more attack\"), then a Classic compressor (\"Drums: parallel (big but natural)\"). Switch each Off and On: the drums get bigger without getting flat."),
+                    read ("Bass: add a Channel EQ (\"Bass guitar: clear\") and Tape warmth (\"Bass: round\"). The bass is heard on small speakers too."),
+                    read ("Keys and guitars: Channel EQ \"Make room for the vocal\" leaves a gap around 2.5 kHz where the words live. Your voice comes forward without turning it up."),
+                    read ("Pads and choir: Stereo width \"Wider keys and pads\". Then set it to 0 % for a moment: if the mix still sounds good in mono, it is a good mix."),
+                    read ("The whole band on a bus (a folder or group): Classic compressor \"Band or group: glue\": 1-3 dB on the bar is enough."),
+                } });
+
+                mod.lessons.push_back ({ "11.29", "Flex Time: move a late note without playing it again",
+                    "A recording is good except one chord or one word that came late. Move just that note.", 5, "practice:studio",
+                {
+                    read ("Right-click your recording > \"Flex Time (move notes and words)...\". A marker sits at the start of every note."),
+                    read ("Play the song (Space) and watch the gold playhead. Find the note that is late."),
+                    read ("Drag its marker to the left until it sits on the grid line. Only that note moves; the others stay as you played them. Play again to hear it."),
+                    read ("A whole bar a bit loose? Drag a box around its markers, set \"How much\" to 70 % and press \"Line up selected\": tighter, but still you."),
+                    read ("Changed your mind? Undo, or \"Back as played\". Close the window: your changes stay."),
                 } });
 
                 mod.lessons.push_back ({ "11.28", "Clear words: level rider, echo and better harmonies",

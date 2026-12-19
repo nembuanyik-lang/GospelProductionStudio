@@ -34,6 +34,7 @@ public:
     int  numPairedPhones() const;
 
     std::function<void (const juce::String& songId)> onOpenSong;
+    std::function<void (const juce::File&)> onPsalmistFile;     // 1.41: a Psalmist file sent from the phone
     std::function<void()> onChanged;                // the Studio should redraw (tracks, markers, transport)
 
     // The phone's requests, for the tests too: method, path (with query), body
@@ -47,7 +48,7 @@ private:
     void run() override;
     void timerCallback() override;
     void serve (std::unique_ptr<juce::StreamingSocket>);
-    void streamLive (juce::StreamingSocket&);        // the live connection: changes pushed as they happen
+    void streamLive (juce::StreamingSocket&, const juce::String& cors);   // the live connection: changes pushed as they happen
     void buildState();
     void buildMeters();
     juce::var buildSongShape (te::Edit&, const Song*);  // chords, sections, length: what the phone's own clock needs

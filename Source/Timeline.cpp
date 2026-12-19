@@ -19,6 +19,7 @@
 #include "SamplerPlugin.h"
 #include "Timeline.h"
 #include "PitchEditor.h"
+#include "FlexEditor.h"
 #include <set>
 #include "TempoMap.h"
 #include "Folders.h"
@@ -764,12 +765,27 @@ void TimelineView::addTrackMenu()
     juce::PopupMenu menu;
     menu.addSectionHeader ("Instrument track");
     juce::String group;
+    juce::PopupMenu orchestra;      // 1.39: the VSCO 2 strings, brass and woodwinds in one submenu, so the list fits the screen
     for (size_t i = 0; i < Instruments::all().size(); ++i)
     {
         const auto& c = Instruments::all()[i];
-        menu.addItem (100 + (int) i, c.name + (c.kind == Instruments::Kind::sampler && juce::String (c.pack).isNotEmpty() && ! SoundPacks::isInstalled (c.pack)
-                                                   ? juce::String ("  (download in Sound Library)") : juce::String()));
+        const auto label = c.name + (c.kind == Instruments::Kind::sampler && juce::String (c.pack).isNotEmpty() && ! SoundPacks::isInstalled (c.pack)
+                                         ? juce::String ("  (download in Sound Library)") : juce::String());
+        const juce::String g (c.group);
+        if (g == "Strings" || g == "Brass" || g == "Woodwinds")
+        {
+            orchestra.addItem (100 + (int) i, label);
+            continue;
+        }
+        if (orchestra.getNumItems() > 0)
+        {
+            menu.addSubMenu ("Orchestra: strings, brass, woodwinds (VSCO 2)", orchestra);
+            orchestra = juce::PopupMenu();
+        }
+        menu.addItem (100 + (int) i, label);
     }
+    if (orchestra.getNumItems() > 0)
+        menu.addSubMenu ("Orchestra: strings, brass, woodwinds (VSCO 2)", orchestra);
     const auto pluginInstruments = PluginHost::getInstruments (engine.getEngine());
     if (! pluginInstruments.isEmpty())
     {
@@ -2243,12 +2259,30 @@ void TrackHeader::showMenu()
     {
         const auto current = StudioEngine::getInstrumentId (*audioTrack);
         juce::String group;
+        juce::PopupMenu orchestra;      // 1.39: the VSCO 2 orchestra in its own submenu
+        bool orchestraTicked = false;
         for (size_t i = 0; i < Instruments::all().size(); ++i)
         {
             const auto& c = Instruments::all()[i];
+            const juce::String g (c.group);
+            const auto label = c.name + (juce::String (c.pack).isNotEmpty() && ! SoundPacks::isInstalled (c.pack) ? juce::String ("  (download in Sounds)") : juce::String());
+            if (g == "Strings" || g == "Brass" || g == "Woodwinds")
+            {
+                if (group != c.group) { orchestra.addSectionHeader (c.group); group = c.group; }
+                orchestra.addItem (200 + (int) i, label, true, current == c.id);
+                orchestraTicked = orchestraTicked || current == c.id;
+                continue;
+            }
+            if (orchestra.getNumItems() > 0)
+            {
+                instruments.addSubMenu ("Orchestra (VSCO 2)", orchestra, true, nullptr, orchestraTicked);
+                orchestra = juce::PopupMenu();
+            }
             if (group != c.group) { instruments.addSectionHeader (c.group); group = c.group; }
             instruments.addItem (200 + (int) i, c.name, true, current == c.id);
         }
+        if (orchestra.getNumItems() > 0)
+            instruments.addSubMenu ("Orchestra (VSCO 2)", orchestra, true, nullptr, orchestraTicked);
         const auto pluginInstruments = PluginHost::getInstruments (owner.getEngine().getEngine());
         const auto* currentPlugin = StudioEngine::getInstrumentPlugin (*audioTrack);
         instruments.addSectionHeader ("Your plugins (VST3)");
@@ -3630,6 +3664,10 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
             menu.addItem (41, "Tune the whole recording to the key...", canEdit);
             if (PitchEdit::isEdited (*wc))
                 menu.addItem (42, "Back to the notes as sung");
+            // 1.36: Flex Time
+            menu.addItem (43, juce::String ("Flex Time (move notes and words)...") + (Flex::isEdited (*wc) ? "   [on]" : ""), canEdit);
+            if (Flex::isEdited (*wc))
+                menu.addItem (44, "Back to the timing as played");
         }
         if (Leak::isRemoved (*wc))
             menu.addItem (995, "Back to the recording with the band in it");
@@ -3831,10 +3869,26 @@ void TimelineLanes::showClipMenu (te::Clip& clip)
                 safe->refreshAll();
             }
         }
+        else if (result == 43 || result == 44)
+        {
+            auto* wc = dynamic_cast<te::WaveAudioClip*> (clipPtr.get());
+            if (wc == nullptr) return;
+            PitchEditor::closeAll();            // one editor at a time on a recording
+            if (result == 44)
+            {
+                safe->beginUndoStep();
+                FlexEditor::closeAll();
+                Flex::restore (*wc);
+                safe->refreshAll();
+                return;
+            }
+            FlexEditor::open (safe->engine, *wc);
+        }
         else if (result == 40 || result == 41 || result == 42)
         {
             auto* wc = dynamic_cast<te::WaveAudioClip*> (clipPtr.get());
             if (wc == nullptr) return;
+            FlexEditor::closeAll();
             if (result == 42)
             {
                 safe->beginUndoStep();

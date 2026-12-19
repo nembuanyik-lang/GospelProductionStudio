@@ -105,7 +105,25 @@ void Job::start()
     const auto ext = extension (options.format);
     const auto title = options.title.isEmpty() ? juce::String ("Song") : options.title;
 
-    if (options.what == What::stems)
+    if (options.what == What::custom)
+    {
+        for (auto& c : options.custom)
+        {
+            Step s;
+            s.label = c.label;
+            s.tracks = c.tracks;
+            s.isMix = c.isMix;
+            s.normalise = c.normalise;
+            s.finalFile = freeName (options.folder, c.fileName, ext);
+            steps.push_back (s);
+        }
+        if (steps.empty())
+        {
+            finishAll (juce::Result::fail ("Nothing was chosen."));
+            return;
+        }
+    }
+    else if (options.what == What::stems)
     {
         juce::Array<te::Track*> returns;
         if (options.stemsWithSharedFx)
@@ -187,7 +205,7 @@ void Job::startStep()
     if (auto* m = MasterPlugin::findIn (edit))
         m->compare = false;
 
-    if (step.isMix && options.loudForSharing && ! mastered)
+    if ((step.isMix && options.loudForSharing && ! mastered) || step.normalise)
     {
         p.shouldNormaliseByLUFS = true;
         p.normaliseToLevelDb = -14.0f;

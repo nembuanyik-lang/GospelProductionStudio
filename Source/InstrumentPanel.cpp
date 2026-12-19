@@ -4,6 +4,7 @@
 #include "OrganPlugin.h"
 #include "RhodesPlugin.h"
 #include "PadPlugin.h"
+#include "SynthPlugin.h"
 #include "BassPlugin.h"
 #include "SamplerPlugin.h"
 #include "SoundLibrary.h"
@@ -330,6 +331,9 @@ namespace
             drawbarComps.clear();
             organ = nullptr;
             rhodes = nullptr;
+            synth = nullptr;
+            synthMono = nullptr;
+            synthOctave = nullptr;
             bass = nullptr;
             rhodesSliders.clear();
             sampler = nullptr;
@@ -343,6 +347,7 @@ namespace
             organ = dynamic_cast<OrganPlugin*> (plugin.get());
             rhodes = dynamic_cast<RhodesPlugin*> (plugin.get());
             pad = dynamic_cast<PadPlugin*> (plugin.get());
+            synth = dynamic_cast<SynthPlugin*> (plugin.get());
             bass = dynamic_cast<BassPlugin*> (plugin.get());
             sampler = dynamic_cast<SamplerPlugin*> (plugin.get());
 
@@ -367,6 +372,7 @@ namespace
             if (organ != nullptr)      buildOrgan();
             else if (rhodes != nullptr) buildRhodes();
             else if (pad != nullptr)    buildPad();
+            else if (synth != nullptr)  buildSynth();
             else if (bass != nullptr)   buildBass();
             else if (sampler != nullptr && sampler->isMySounds()) buildMySounds();
             else if (sampler != nullptr) buildSampler();
@@ -476,7 +482,14 @@ namespace
                                   "Pitch bend works for slides.", statusArea, juce::Justification::centredLeft, 2);
             }
 
-            if (plugin != nullptr && organ == nullptr && sampler == nullptr && rhodes == nullptr && bass == nullptr && pad == nullptr)
+            if (synth != nullptr)
+            {
+                g.setColour (textDim);
+                g.setFont (studioFont (13.5f));
+                g.drawFittedText ("Choose a Sound below, then shape it. Pitch bend, the mod wheel (vibrato) and the sustain pedal work.", statusArea, juce::Justification::centredLeft, 2);
+            }
+
+            if (plugin != nullptr && organ == nullptr && sampler == nullptr && rhodes == nullptr && bass == nullptr && pad == nullptr && synth == nullptr)
             {
                 g.setColour (textDim);
                 g.setFont (studioFont (14.0f));
@@ -506,6 +519,8 @@ namespace
                 layoutRhodes (area);
             else if (pad != nullptr)
                 layoutPad (area);
+            else if (synth != nullptr)
+                layoutSynth (area);
             else if (bass != nullptr)
                 layoutBass (area);
             else if (sampler != nullptr && sampler->isMySounds())
@@ -838,6 +853,144 @@ namespace
             slider (pad->volumeDb, -24.0, 6.0, 0.1, " dB", "Pad volume");
         }
 
+        //---------------------------------------------------------------------
+        //  The synthesizer (1.40): a preset list by kind of sound, then the few
+        //  controls that matter for the engine the preset uses
+        void buildSynth()
+        {
+            synthLabels.clear();
+            auto* presets = addControl (new juce::ComboBox());
+            presets->setTextWhenNothingSelected ("Preset...");
+            juce::String lastCategory;
+            for (size_t i = 0; i < SynthPlugin::presets().size(); ++i)
+            {
+                const auto& p = SynthPlugin::presets()[i];
+                if (lastCategory != p.category) { presets->addSectionHeading (p.category); lastCategory = p.category; }
+                presets->addItem (p.name, (int) i + 1);
+            }
+            presets->setText (synth->presetName.get(), juce::dontSendNotification);
+            juce::Component::SafePointer<PanelContent> safe (this);
+            presets->onChange = [this, presets, safe]
+            {
+                const auto i = presets->getSelectedId() - 1;
+                if (! juce::isPositiveAndBelow (i, (int) SynthPlugin::presets().size())) return;
+                synth->getUndoManager()->beginNewTransaction();
+                synth->applyPreset (SynthPlugin::presets()[(size_t) i]);
+                // Another engine may need other controls: rebuild once this box has finished its job
+                juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->rebuild(); });
+            };
+            presetBox = presets;
+
+            auto slider = [this, presets] (juce::CachedValue<float>& value, double lo, double hi, double step, const juce::String& suffix,
+                                           const juce::String& label, const juce::String& tip, double skewMid = 0.0)
+            {
+                auto* sl = addControl (new juce::Slider (juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight));
+                sl->setRange (lo, hi, step);
+                if (skewMid > 0.0) sl->setSkewFactorFromMidPoint (skewMid);
+                sl->setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
+                sl->setTextValueSuffix (suffix);
+                sl->setValue (value.get(), juce::dontSendNotification);
+                sl->setTooltip (tip);
+                sl->onDragStart = [this] { synth->getUndoManager()->beginNewTransaction(); };
+                sl->onValueChange = [this, sl, &value, presets]
+                {
+                    value = (float) sl->getValue();
+                    synth->presetName = "Custom";
+                    presets->setText ("Custom", juce::dontSendNotification);
+                };
+                rhodesSliders.push_back ({ sl, &value });
+                synthLabels.add (label);
+                return sl;
+            };
+
+            // Column 1: the tone, depending on the engine
+            switch (synth->engine.get())
+            {
+                case SynthPlugin::fmPiano:
+                    slider (synth->fmIndex, 0.0, 1.0, 0.01, "", "Brightness (bark)", "How bright and barky the notes are; harder playing is brighter still");
+                    slider (synth->bell, 0.0, 1.0, 0.01, "", "Bell (the ding)", "The glassy ding at the start of each note");
+                    break;
+                case SynthPlugin::brightPiano:
+                    slider (synth->fmIndex, 0.0, 1.0, 0.01, "", "Brightness", "How bright and cutting the piano is");
+                    break;
+                case SynthPlugin::logDrum:
+                    slider (synth->bell, 0.0, 1.0, 0.01, "", "Knock", "The knock at the start of each hit (0 for a smooth 808)");
+                    slider (synth->drive, 0.0, 1.0, 0.01, "", "Warmth (drive)", "Rounder and louder, then gritty; helps on small speakers");
+                    break;
+                default:
+                    slider (synth->cutoff, 0.0, 1.0, 0.01, "", "Brightness (filter)", "Lower is darker and softer, higher is brighter");
+                    slider (synth->resonance, 0.0, 1.0, 0.01, "", "Edge (resonance)", "A sharper, singing edge where the filter closes");
+                    slider (synth->filterEnv, -1.0, 1.0, 0.01, "", "Filter sweep", "How much the filter opens at the start of each note (plucks and brass)");
+                    slider (synth->detune, 0.0, 1.0, 0.01, "", "Width (detune)", "How far the layers drift apart: wider and lusher");
+                    slider (synth->sub, 0.0, 1.0, 0.01, "", "Deep sub", "A round floor an octave below; check it on headphones");
+                    break;
+            }
+            synthFirstColumn = (int) rhodesSliders.size();
+
+            // Column 2: how each note starts, holds and ends
+            slider (synth->attack, 0.001, 6.0, 0.001, " s", "Swell in", "How slowly each note fades in", 0.3);
+            slider (synth->decay, 0.05, 10.0, 0.01, " s", "Fade while held", "How quickly a held note fades down to the hold level", 1.0);
+            slider (synth->sustain, 0.0, 1.0, 0.01, "", "Hold level", "How loud a held note stays (0: it fades away, like a pluck or a piano)");
+            slider (synth->release, 0.02, 8.0, 0.01, " s", "Fade out", "How long it rings after you let go", 0.6);
+            slider (synth->glide, 0.0, 0.5, 0.005, " s", "Glide", "Slide from one note to the next (one note at a time sounds)", 0.08);
+
+            // Column 3: movement and effects
+            slider (synth->vibrato, 0.0, 1.0, 0.01, "", "Vibrato", "A gentle wobble that grows in on long notes");
+            slider (synth->chorus, 0.0, 1.0, 0.01, "", "Chorus", "Width and shimmer");
+            slider (synth->echo, 0.0, 1.0, 0.01, "", "Echo", "Repeats in time with the song (dotted eighths for most presets)");
+            slider (synth->space, 0.0, 1.0, 0.01, "", "Space", "From close and dry to a large hall");
+            slider (synth->volumeDb, -24.0, 6.0, 0.1, " dB", "Volume", "Synth volume");
+
+            auto* monoButton = addControl (new juce::ToggleButton ("One note at a time (bass and lead)"));
+            monoButton->setToggleState (synth->mono.get(), juce::dontSendNotification);
+            monoButton->onClick = [this, monoButton]
+            {
+                synth->getUndoManager()->beginNewTransaction();
+                synth->mono = monoButton->getToggleState();
+            };
+            synthMono = monoButton;
+
+            auto* octaveBox = addControl (new juce::ComboBox());
+            for (int o = -2; o <= 2; ++o)
+                octaveBox->addItem (o == 0 ? juce::String ("Octave: as played") : "Octave " + juce::String (o > 0 ? "+" : "") + juce::String (o), o + 3);
+            octaveBox->setSelectedId (synth->octave.get() + 3, juce::dontSendNotification);
+            octaveBox->onChange = [this, octaveBox]
+            {
+                synth->getUndoManager()->beginNewTransaction();
+                synth->octave = octaveBox->getSelectedId() - 3;
+            };
+            synthOctave = octaveBox;
+        }
+
+        void layoutSynth (juce::Rectangle<int> area)
+        {
+            auto row = [&] (juce::Rectangle<int>& col, int h, const juce::String& label)
+            {
+                labels.push_back ({ col.removeFromTop (16), label });
+                auto r = col.removeFromTop (h);
+                col.removeFromTop (8);
+                return r;
+            };
+            auto top = area.removeFromTop (52);
+            presetBox->setBounds (row (top, 28, "Sound").withWidth (320));
+            auto rest = top;
+            juce::ignoreUnused (rest);
+            if (synthOctave != nullptr) synthOctave->setBounds (juce::Rectangle<int> (presetBox->getRight() + 14, presetBox->getY(), 160, 28));
+            if (synthMono != nullptr) synthMono->setBounds (juce::Rectangle<int> (presetBox->getRight() + 186, presetBox->getY(), 260, 28));
+            area.removeFromTop (4);
+            const auto colW = (area.getWidth() - 40) / 3;
+            juce::Rectangle<int> cols[3] = { area.removeFromLeft (colW), {}, {} };
+            area.removeFromLeft (20);
+            cols[1] = area.removeFromLeft (colW);
+            area.removeFromLeft (20);
+            cols[2] = area;
+            for (size_t i = 0; i < rhodesSliders.size(); ++i)
+            {
+                const int c = (int) i < synthFirstColumn ? 0 : ((int) i < synthFirstColumn + 5 ? 1 : 2);
+                rhodesSliders[i].first->setBounds (row (cols[c], 26, synthLabels[(int) i]));
+            }
+        }
+
         void layoutPad (juce::Rectangle<int> area)
         {
             const char* names[] = { "Brightness", "Warmth (width)", "Movement", "Air (shimmer above)", "Swell in", "Fade out", "Space (room size)", "Volume" };
@@ -1082,6 +1235,11 @@ namespace
         RhodesPlugin* rhodes = nullptr;
         BassPlugin* bass = nullptr;
         PadPlugin* pad = nullptr;
+        SynthPlugin* synth = nullptr;
+        juce::StringArray synthLabels;
+        int synthFirstColumn = 0;
+        juce::ToggleButton* synthMono = nullptr;
+        juce::ComboBox* synthOctave = nullptr;
         juce::String shownName;
         std::vector<std::pair<juce::Slider*, juce::CachedValue<float>*>> rhodesSliders;
         SamplerPlugin* sampler = nullptr;

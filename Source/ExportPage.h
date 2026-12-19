@@ -2,6 +2,8 @@
 
 #include "Exporter.h"
 
+class SongLibrary;
+
 //==============================================================================
 //  The Export page (Step 14): what to export, the format, the loudness, the
 //  folder; then a progress bar, Stop, and "Open folder" when done.
@@ -14,6 +16,9 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+
+    // The song this page exports, for "Send to Psalmist" (1.41)
+    void setPsalmistSong (SongLibrary* library, const juce::String& songId)   { psalmistLibrary = library; psalmistSongId = songId; updateEnabled(); }
 
 private:
     void updateEnabled();
@@ -36,8 +41,13 @@ private:
     juce::TextButton folderButton { "Change folder..." }, openButton { "Open folder" },
                      exportButton { "Export" }, stopButton { "Stop" },
                      releaseButton { "Release package for distributors..." },
-                     midiButton { "MIDI file..." };
+                     midiButton { "MIDI file..." },
+                     psalmistButton { "Send to Psalmist..." };
     void exportMidi();
+    void sendToPsalmist();
+    void runPsalmistExport (std::vector<int> chosen, bool overWifi);
+    SongLibrary* psalmistLibrary = nullptr;
+    juce::String psalmistSongId;
     double progress = 0.0;
     juce::ProgressBar progressBar { progress };
 

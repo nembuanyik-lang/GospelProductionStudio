@@ -4,6 +4,7 @@
 #include "VocalCompPlugin.h"
 #include "VocalDelayPlugin.h"
 #include "VocalRiderPlugin.h"
+#include "MixTools.h"
 #include "RoomReverbPlugin.h"
 #include "StudioLookAndFeel.h"
 #include "MasterPlugin.h"
@@ -205,6 +206,11 @@ const std::vector<BuiltIn>& builtInEffects()
         { VocalCompPlugin::xmlTypeName,      "Vocal compressor", "two-stage, like the pros: even and warm" },
         { VocalRiderPlugin::xmlTypeName,     "Vocal level rider", "soft words and strong lines at one level" },
         { VocalDelayPlugin::xmlTypeName,     "Vocal echo",      "in time with the song, quieter while you sing" },
+        { ChannelEqPlugin::xmlTypeName,      "Channel EQ",      "six bands with a curve: the everyday EQ for any track" },
+        { ClassicCompPlugin::xmlTypeName,    "Classic compressor", "smooth, punchy or glue, with Mix for parallel" },
+        { TapePlugin::xmlTypeName,           "Tape warmth",     "the soft, full sound of analogue tape" },
+        { PunchPlugin::xmlTypeName,          "Punch",           "more or less attack and ring on each hit" },
+        { WidthPlugin::xmlTypeName,          "Stereo width",    "wider or narrower, bass kept in the middle" },
         { te::EqualiserPlugin::xmlTypeName,  "EQ (4 bands)",    "shape the tone: less mud, more clarity" },
         { te::CompressorPlugin::xmlTypeName, "Compressor",      "even out loud and soft words" },
         { DeEsserPlugin::xmlTypeName,        "De-esser",        "soften harsh S and SH sounds in a voice" },
@@ -360,6 +366,59 @@ namespace
             { "Big ending: 1/4, long",              { { "echo time", 0 }, { "repeats", 45 }, { "tone", 4000 }, { "ducking", 50 }, { "width", 80 }, { "echo level", -12 } } },
             { "Slapback (1/16, one echo)",          { { "echo time", 5 }, { "repeats", 0 }, { "tone", 6000 }, { "ducking", 30 }, { "width", 20 }, { "echo level", -18 } } },
         };
+        // 1.37: the mixing tools
+        static const std::vector<Preset> classic {
+            { "Vocal: smooth and even",           { { "style", 0 }, { "threshold db", -20 }, { "ratio", 3 },  { "attack", 10 }, { "release", 300 }, { "mix", 100 }, { "output", 0 } } },
+            { "Bass: steady",                     { { "style", 0 }, { "threshold db", -18 }, { "ratio", 4 },  { "attack", 15 }, { "release", 250 }, { "mix", 100 }, { "output", 0 } } },
+            { "Drums: punchy",                    { { "style", 1 }, { "threshold db", -16 }, { "ratio", 6 },  { "attack", 3 },  { "release", 120 }, { "mix", 100 }, { "output", 0 } } },
+            { "Drums: parallel (big but natural)", { { "style", 1 }, { "threshold db", -30 }, { "ratio", 10 }, { "attack", 1 },  { "release", 100 }, { "mix", 40 },  { "output", 0 } } },
+            { "Band or group: glue",              { { "style", 2 }, { "threshold db", -14 }, { "ratio", 2 },  { "attack", 30 }, { "release", 300 }, { "mix", 100 }, { "output", 0 } } },
+            { "Piano or guitar: gentle",          { { "style", 0 }, { "threshold db", -16 }, { "ratio", 2.5f }, { "attack", 20 }, { "release", 200 }, { "mix", 100 }, { "output", 0 } } },
+            { "Organ: keep it in its place",      { { "style", 2 }, { "threshold db", -18 }, { "ratio", 3 },  { "attack", 20 }, { "release", 250 }, { "mix", 100 }, { "output", 0 } } },
+        };
+        static const std::vector<Preset> tape {
+            { "Subtle warmth",        { { "drive", 4 },  { "bump", 1 },   { "soft top", 18000 }, { "mix", 100 }, { "output", 0 } } },
+            { "Warm keys",            { { "drive", 8 },  { "bump", 1.5f }, { "soft top", 14000 }, { "mix", 100 }, { "output", 0 } } },
+            { "Drums: tape punch",    { { "drive", 10 }, { "bump", 2 },   { "soft top", 15000 }, { "mix", 100 }, { "output", 0 } } },
+            { "Bass: round",          { { "drive", 9 },  { "bump", 2.5f }, { "soft top", 9000 },  { "mix", 100 }, { "output", 0 } } },
+            { "Old record (lo-fi)",   { { "drive", 20 }, { "bump", 3 },   { "soft top", 7000 },  { "mix", 100 }, { "output", 0 } } },
+        };
+        static const std::vector<Preset> width {
+            { "Wider keys and pads",  { { "width", 150 }, { "mono below", 150 } } },
+            { "Wide choir",           { { "width", 160 }, { "mono below", 200 } } },
+            { "A touch narrower",     { { "width", 80 },  { "mono below", 150 } } },
+            { "Mono (check the mix)", { { "width", 0 },   { "mono below", 20 } } },
+        };
+        auto ce = [] (float lc, float lsf, float lsg, float b1f, float b1g, float b1q, float b2f, float b2g, float b2q, float hsf, float hsg, float hc)
+        {
+            return std::vector<std::pair<const char*, float>> {
+                { "low cut", lc }, { "low shelf freq", lsf }, { "low shelf", lsg }, { "bell 1 freq", b1f }, { "bell 1", b1g }, { "bell 1 width", b1q },
+                { "bell 2 freq", b2f }, { "bell 2", b2g }, { "bell 2 width", b2q }, { "high shelf freq", hsf }, { "high shelf", hsg }, { "high cut", hc }, { "output", 0 } };
+        };
+        static const std::vector<Preset> channelEq {
+            { "Flat (no change)",                    ce (20,  100, 0,   400, 0,  1.0f,  2500, 0,   1.0f,  8000, 0,  20000) },
+            { "Kick drum: thump and click",          ce (30,  60,  3,   350, -5, 1.2f,  4000, 3,   1.0f,  10000, 0, 20000) },
+            { "Snare: body and crack",               ce (80,  100, 0,   200, 2.5f, 1.0f, 5000, 3,  0.8f,  10000, 1, 20000) },
+            { "Bass guitar: clear",                  ce (35,  80,  2,   250, -3, 1.2f,  900,  2.5f, 1.2f, 8000, 0,  20000) },
+            { "Piano: clear",                        ce (60,  100, 0,   300, -2, 1.0f,  3000, 2,   0.8f,  10000, 2, 20000) },
+            { "Acoustic guitar: sparkle",            ce (90,  100, 0,   200, -3, 1.0f,  2500, 2,   1.0f,  10000, 3, 20000) },
+            { "Organ: less mud",                     ce (60,  100, 0,   250, -3, 0.9f,  2000, 1.5f, 0.8f, 8000, 0,  20000) },
+            { "Strings: silky",                      ce (80,  100, 0,   400, -2, 0.8f,  3500, -1.5f, 1.0f, 9000, 2, 20000) },
+            { "Make room for the vocal (keys, guitars)", ce (20, 100, 0, 400, 0, 1.0f,  2500, -3,  0.7f,  8000, 0,  20000) },
+            { "Telephone voice",                     ce (400, 100, 0,   400, 0,  1.0f,  1500, 4,   1.0f,  8000, 0,  3500) },
+        };
+        static const std::vector<Preset> punch {
+            { "Drums: more attack",       { { "attack", 50 },  { "sustain", 0 },   { "output", 0 } } },
+            { "Drums: tight (less ring)", { { "attack", 20 },  { "sustain", -50 }, { "output", 0 } } },
+            { "Snare: crack",             { { "attack", 70 },  { "sustain", 10 },  { "output", 0 } } },
+            { "Soften the hits",          { { "attack", -40 }, { "sustain", 0 },   { "output", 0 } } },
+            { "Room drums: more ring",    { { "attack", 0 },   { "sustain", 50 },  { "output", 0 } } },
+        };
+        if (type == ClassicCompPlugin::xmlTypeName)    return classic;
+        if (type == TapePlugin::xmlTypeName)           return tape;
+        if (type == WidthPlugin::xmlTypeName)          return width;
+        if (type == ChannelEqPlugin::xmlTypeName)      return channelEq;
+        if (type == PunchPlugin::xmlTypeName)          return punch;
         if (type == VocalRiderPlugin::xmlTypeName)     return rider;
         if (type == VocalDelayPlugin::xmlTypeName)     return echo;
         if (type == VocalEqPlugin::xmlTypeName)        return veq;
@@ -395,7 +454,8 @@ namespace
             slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
             slider.setRange (range.getStart(), range.getEnd(), 0.0);
             const auto id = p.paramID.toLowerCase();
-            if (id.contains ("freq") || id == "frequency" || id == "low cut" || id == "tone")
+            if (id.contains ("freq") || id == "frequency" || id == "low cut" || id == "tone"
+                || id == "high cut" || id == "soft top" || id == "mono below")
             {
                 // Hearing is logarithmic: the middle of the slider is the middle in octaves
                 const auto mid = std::sqrt (juce::jmax (1.0f, range.getStart()) * range.getEnd());
@@ -406,7 +466,7 @@ namespace
                 slider.setSkewFactorFromMidPoint (1.0);
             else if (id == "threshold")
                 slider.setSkewFactorFromMidPoint (0.25);
-            if (id == "room" || id == "echo time")
+            if (id == "room" || id == "echo time" || id == "style")
                 slider.setRange (range.getStart(), range.getEnd(), 1.0);      // one room or the next, nothing between
             slider.setValue (p.getCurrentValue(), juce::dontSendNotification);
             slider.setDoubleClickReturnValue (true, p.getDefaultValue().value_or (range.getStart()));
@@ -520,6 +580,34 @@ namespace
         float shownPeak = 0.0f, shownSmooth = 0.0f;
     };
 
+    // A plain bar for any "how much right now" reading (dB)
+    class ValueMeter final : public juce::Component, private juce::Timer
+    {
+    public:
+        ValueMeter (juce::String l, std::function<float()> r, float range, te::Plugin* p) : label (std::move (l)), read (std::move (r)), full (range), keep (p)
+        { startTimerHz (20); }
+        void paint (juce::Graphics& g) override
+        {
+            auto r = getLocalBounds().toFloat();
+            g.setColour (juce::Colours::white.withAlpha (0.75f));
+            g.setFont (juce::FontOptions (13.0f));
+            g.drawText (label, r.removeFromLeft (130), juce::Justification::centredLeft);
+            auto bar = r.removeFromLeft (r.getWidth() - 90).reduced (4, 7);
+            g.setColour (juce::Colour (0xff2a2e36));
+            g.fillRoundedRectangle (bar, 3.0f);
+            g.setColour (juce::Colour (0xffe07a4f));
+            g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, shown / full)), 3.0f);
+            g.setColour (juce::Colour (0xffd4a843));
+            g.drawText (juce::String (shown, 1) + " dB", r, juce::Justification::centredRight);
+        }
+    private:
+        void timerCallback() override { const auto v = read(); shown = v > shown ? v : shown * 0.88f; repaint(); }
+        juce::String label;
+        std::function<float()> read;
+        float full, shown = 0.0f;
+        te::Plugin::Ptr keep;
+    };
+
     // Vocal level rider: how far it is turning the voice up or down right now
     class RiderMeter final : public juce::Component, private juce::Timer
     {
@@ -556,7 +644,8 @@ namespace
     class EqCurve final : public juce::Component, private juce::Timer
     {
     public:
-        explicit EqCurve (VocalEqPlugin& p) : plugin (&p), keep (&p)  { startTimerHz (10); }
+        explicit EqCurve (VocalEqPlugin& p) : response ([&p] (double f) { return p.responseDb (f); }), keep (&p)  { startTimerHz (10); }
+        explicit EqCurve (ChannelEqPlugin& p) : response ([&p] (double f) { return p.responseDb (f); }), keep (&p)  { startTimerHz (10); }
 
         void paint (juce::Graphics& g) override
         {
@@ -578,7 +667,7 @@ namespace
             for (int i = 0; i <= 120; ++i)
             {
                 const auto f = 20.0 * std::pow (1000.0, i / 120.0);
-                const auto pt = juce::Point<float> (xFor (f), yFor (plugin->responseDb (f)));
+                const auto pt = juce::Point<float> (xFor (f), yFor (response (f)));
                 if (i == 0) p.startNewSubPath (pt); else p.lineTo (pt);
             }
             g.setColour (juce::Colour (0xffd4a843));
@@ -587,7 +676,7 @@ namespace
 
     private:
         void timerCallback() override   { repaint(); }
-        VocalEqPlugin* plugin = nullptr;
+        std::function<float (double)> response;
         te::Plugin::Ptr keep;
     };
 
@@ -671,6 +760,16 @@ namespace
                 riderMeter = std::make_unique<RiderMeter> (*vr);
                 addAndMakeVisible (*riderMeter);
             }
+            if (auto* ceq = dynamic_cast<ChannelEqPlugin*> (&p))
+            {
+                eqCurve = std::make_unique<EqCurve> (*ceq);
+                addAndMakeVisible (*eqCurve);
+            }
+            if (auto* cc = dynamic_cast<ClassicCompPlugin*> (&p))
+            {
+                classicMeter = std::make_unique<ValueMeter> ("Turning down", [cc] { return cc->getReductionDb(); }, 12.0f, &p);
+                addAndMakeVisible (*classicMeter);
+            }
             if (auto* veq = dynamic_cast<VocalEqPlugin*> (&p))
             {
                 eqCurve = std::make_unique<EqCurve> (*veq);
@@ -710,7 +809,8 @@ namespace
             }
 
             const auto extra = (dynamic_cast<te::DelayPlugin*> (&p) != nullptr ? 70 : 0) + (meter != nullptr ? 36 : 0) + (roomPlugin != nullptr ? 66 : 0)
-                              + (compMeter != nullptr ? 64 : 0) + (eqCurve != nullptr ? 130 : 0) + (riderMeter != nullptr ? 36 : 0);
+                              + (compMeter != nullptr ? 64 : 0) + (eqCurve != nullptr ? 130 : 0) + (riderMeter != nullptr ? 36 : 0)
+                              + (classicMeter != nullptr ? 36 : 0);
             setSize (520, 70 + rows.size() * 30 + extra);
         }
 
@@ -761,6 +861,11 @@ namespace
                 r.removeFromTop (6);
                 riderMeter->setBounds (r.removeFromTop (28));
             }
+            if (classicMeter != nullptr)
+            {
+                r.removeFromTop (6);
+                classicMeter->setBounds (r.removeFromTop (28));
+            }
             if (roomPlugin != nullptr)
             {
                 r.removeFromTop (8);
@@ -783,6 +888,7 @@ namespace
         std::unique_ptr<ReductionMeter> meter;
         std::unique_ptr<CompMeter> compMeter;
         std::unique_ptr<RiderMeter> riderMeter;
+        std::unique_ptr<ValueMeter> classicMeter;
         std::unique_ptr<EqCurve> eqCurve;
         RoomReverbPlugin* roomPlugin = nullptr;
         juce::TextButton loadRoom, builtInRoom;

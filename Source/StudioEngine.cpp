@@ -5,6 +5,7 @@
 #include "OrganPlugin.h"
 #include "RhodesPlugin.h"
 #include "PadPlugin.h"
+#include "SynthPlugin.h"
 #include "BassPlugin.h"
 #include "RoomReverbPlugin.h"
 #include "SfzFiles.h"
@@ -21,7 +22,9 @@
 #include "VocalCompPlugin.h"
 #include "VocalDelayPlugin.h"
 #include "VocalRiderPlugin.h"
+#include "MixTools.h"
 #include "PitchEditor.h"
+#include "FlexEditor.h"
 #include "AnalyserPlugin.h"
 #include "Harmony.h"
 #include "TempoFollow.h"
@@ -184,6 +187,7 @@ StudioEngine::StudioEngine()
     engine.getPluginManager().createBuiltInType<OrganPlugin>();
     engine.getPluginManager().createBuiltInType<RhodesPlugin>();
     engine.getPluginManager().createBuiltInType<PadPlugin>();
+    engine.getPluginManager().createBuiltInType<SynthPlugin>();
     engine.getPluginManager().createBuiltInType<BassPlugin>();
     engine.getPluginManager().createBuiltInType<GuitarPlugin>();
     engine.getPluginManager().createBuiltInType<PercussionPlugin>();
@@ -194,6 +198,11 @@ StudioEngine::StudioEngine()
     engine.getPluginManager().createBuiltInType<VocalCompPlugin>();
     engine.getPluginManager().createBuiltInType<VocalDelayPlugin>();
     engine.getPluginManager().createBuiltInType<VocalRiderPlugin>();
+    engine.getPluginManager().createBuiltInType<ClassicCompPlugin>();
+    engine.getPluginManager().createBuiltInType<TapePlugin>();
+    engine.getPluginManager().createBuiltInType<WidthPlugin>();
+    engine.getPluginManager().createBuiltInType<ChannelEqPlugin>();
+    engine.getPluginManager().createBuiltInType<PunchPlugin>();
     engine.getPluginManager().createBuiltInType<RoomReverbPlugin>();
     engine.getPluginManager().createBuiltInType<AnalyserPlugin>();
 
@@ -231,6 +240,7 @@ StudioEngine::~StudioEngine()
     alive->store (false);
     overdub.stop();
     PitchEditor::closeAll();
+    FlexEditor::closeAll();
     tempoStretcher.reset();             // waits for a stretch in progress to stop
     PluginHost::closeManager();
     PluginHost::releaseScanner();
@@ -385,6 +395,7 @@ void StudioEngine::loadEdit (const juce::File& file)
 {
     stopOverdub();
     PitchEditor::closeAll();            // its clip belongs to the song being closed
+    FlexEditor::closeAll();
     if (edit != nullptr && onEditAboutToChange)
         onEditAboutToChange();
 
@@ -512,7 +523,11 @@ juce::String StudioEngine::trackNameFor (const juce::String& id)
 {
     if (id == "grand" || id == "grandFull" || id == "upright")  return "Piano";
     if (id == "organ")                                         return "Organ";
-    if (id == "rhodes")                                        return "Electric Piano";
+    if (id == "rhodes" || id == "dx7Piano")                     return "Electric Piano";
+    if (id == "m1Piano")                                       return "Piano";
+    if (id == "synth" || id == "synthPluck" || id == "synthLead") return "Synth";
+    if (id == "synthBass")                                     return "Synth Bass";
+    if (id == "logDrum")                                       return "Log Drum";
     if (id == "guitar" || id == "guitarNylon")                  return "Guitar";
     if (id == "bassFinger" || id == "bassPick" || id == "bassGospel") return "Bass";
     if (id == "drums")                                         return "Drums";
@@ -536,7 +551,7 @@ bool StudioEngine::hasAutomaticName (te::Track& track)
     if (name.isEmpty())
         return true;
     for (auto* automatic : { "Piano", "Electric Piano", "Organ", "Guitar", "Bass", "Drums", "Percussion", "Balafon", "My Sounds",
-                             "Keys", "Instrument", "Track" })
+                             "Keys", "Instrument", "Track", "Synth", "Synth Bass", "Log Drum" })
         if (name == automatic)
             return true;
 
@@ -701,6 +716,7 @@ juce::String StudioEngine::getInstrumentId (te::AudioTrack& track)
     if (dynamic_cast<OrganPlugin*> (p) != nullptr)  return "organ";
     if (dynamic_cast<RhodesPlugin*> (p) != nullptr) return "rhodes";
     if (dynamic_cast<PadPlugin*> (p) != nullptr)    return "pad";
+    if (auto* sy = dynamic_cast<SynthPlugin*> (p))  return sy->instrumentId.get();
     if (dynamic_cast<BassPlugin*> (p) != nullptr)   return "bassGospel";
     if (auto* g = dynamic_cast<GuitarPlugin*> (p))    return g->sound.get() == 1 ? "guitarNylon" : "guitar";
     if (auto* pc = dynamic_cast<PercussionPlugin*> (p)) return pc->mode.get() == 1 ? "balafon" : "percussion";
@@ -725,6 +741,8 @@ juce::String StudioEngine::describeInstrument (te::AudioTrack& track)
         return g->sound.get() == 1 ? "Nylon Guitar" : "Clean Electric Guitar";
     if (auto* pc = dynamic_cast<PercussionPlugin*> (p))
         return pc->mode.get() == 1 ? "Balafon" : "African Percussion";
+    if (auto* sy = dynamic_cast<SynthPlugin*> (p))
+        return "Synth: " + sy->presetName.get();
     if (PluginHost::isPlugin (p))
         return PluginHost::describe (*p);
     return p->getName();
@@ -758,6 +776,12 @@ void StudioEngine::setInstrument (te::AudioTrack& track, const juce::String& ins
             pc->mode = instrumentId == "balafon" ? 1 : 0;
             return;
         }
+    if (auto* sy = dynamic_cast<SynthPlugin*> (getInstrumentPlugin (track)))
+        if (choice->kind == Instruments::Kind::synth)
+        {
+            sy->chooseInstrument (instrumentId);
+            return;
+        }
     if (auto* g = dynamic_cast<GuitarPlugin*> (getInstrumentPlugin (track)))
         if (choice->kind == Instruments::Kind::guitar)
         {
@@ -772,6 +796,7 @@ void StudioEngine::setInstrument (te::AudioTrack& track, const juce::String& ins
     const char* type = choice->kind == Instruments::Kind::organ   ? OrganPlugin::xmlTypeName
                      : choice->kind == Instruments::Kind::rhodes  ? RhodesPlugin::xmlTypeName
                      : choice->kind == Instruments::Kind::pad     ? PadPlugin::xmlTypeName
+                     : choice->kind == Instruments::Kind::synth   ? SynthPlugin::xmlTypeName
                      : choice->kind == Instruments::Kind::bass    ? BassPlugin::xmlTypeName
                      : choice->kind == Instruments::Kind::guitar  ? GuitarPlugin::xmlTypeName
                      : choice->kind == Instruments::Kind::percussion ? PercussionPlugin::xmlTypeName
@@ -786,6 +811,8 @@ void StudioEngine::setInstrument (te::AudioTrack& track, const juce::String& ins
             g->sound = instrumentId == "guitarNylon" ? 1 : 0;
         if (auto* pc = dynamic_cast<PercussionPlugin*> (plugin.get()))
             pc->mode = instrumentId == "balafon" ? 1 : 0;
+        if (auto* sy = dynamic_cast<SynthPlugin*> (plugin.get()))
+            sy->chooseInstrument (instrumentId);
         track.pluginList.insertPlugin (plugin, 0, nullptr);
     }
 }
@@ -1094,6 +1121,7 @@ void StudioEngine::save()
     {
         te::EditFileOperations (*edit).save (false, true, false);
         Backup::songSaved (getSongFile().getParentDirectory());
+        if (onSaved) onSaved();
     }
 }
 

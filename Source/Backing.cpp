@@ -8,6 +8,7 @@
 #include "OrganPlugin.h"
 #include "RhodesPlugin.h"
 #include "PadPlugin.h"
+#include "SynthPlugin.h"
 #include "BassPlugin.h"
 #include "KeyChanges.h"
 #include "SfzFiles.h"
@@ -231,6 +232,80 @@ namespace Backing
                 { "C=====C=====", "C=cc=cC=cc=c" },
                 { "P===========", "P===========" },
                 { "D=====D=====", "D=====a=aa=a" } } },
+            // ---- More band styles (1.38) ---------------------------------------------
+            { "Modern worship (driving 8ths)", "Today's worship anthem: steady 8th bass, ride and floor tom, big strums. 120-140 BPM",
+              4, 4, 4, "Modern worship (driving 8ths)", 0, {
+                { "R===R===R===R===", "R-R-R-R-R-R-R-A-" },
+                { "C===============", "C===c===C===c===" },
+                { "P===============", "P===============" },
+                { "D=======D=======", "D-D-D-DUD-D-D-DU" } } },
+            { "Worship build (toms)", "Slow worship that grows: floor-tom pulse, quarter-note piano, picked guitar. 65-80 BPM",
+              4, 4, 4, "Worship build (toms)", 0, {
+                { "R===============", "R=======R===5===" },
+                { "c===============", "C===c===C===c===" },
+                { "P===============", "P===============" },
+                { "a---a---a---a---", "a-a-a-a-a-a-a-a-" } } },
+            { "Neo-soul gospel", "Laid-back contemporary gospel: lazy 16ths, ghost notes, rich piano, guitar fills. 70-90 BPM",
+              4, 4, 4, "Neo-soul gospel", 0, {
+                { "R=====5=R=====A=", "R==-r-5=R=-rO=A-" },
+                { "C=====c=====c===", "C==-T-c=-cC=-T-c" },
+                { "P===============", "P===============" },
+                { "----a-------a---", "-m--a-m--a--m-a-" } } },
+            { "Gospel funk (fast praise)", "Choir-praise funk: tight syncopated bass, organ stabs, 16th guitar. 100-120 BPM",
+              4, 4, 4, "Gospel funk", 0, {
+                { "R==-R-5-R==-5-A-", "R-rR-rO-R-rR5-OA" },
+                { "C=====c=C=====c=", "C-T-c-TcC-T-c-Tc" },
+                { "P=======s===s===", "P===s-s-P===s-s-" },
+                { "-m-m-m-m-m-m-m-m", "m-mUm-mUm-mUm-mU" } } },
+            { "Reggae praise (one drop)", "Reggae gospel: the drop on beat 3, off-beat piano and guitar skank, organ bubble. 70-90 BPM",
+              4, 4, 4, "Reggae one drop", 0, {
+                { "R=====5=R=======", "R==-r-5=-R=-5=A-" },
+                { "--c---c---c---c-", "--C---C---C---C-" },
+                { "--s---s---s---s-", "-s-s-s-s-s-s-s-s" },
+                { "--m---m---m---m-", "--m---m---m---m-" } } },
+            { "Gospel two-step (quartet)", "Old quartet two-step: swinging triplets, walking bass, off-beat piano. 90-120 BPM",
+              4, 4, 3, "Gospel two-step", 0, {
+                { "R=====5=====", "R==3==5==A==" },
+                { "C=====c=====", "C=-c=-C=-c=-" },
+                { "P===========", "P===========" },
+                { "D=====D=====", "---D-U---D-U" } } },
+            { "South African praise", "Joyful South African praise: bouncing bass, off-beat hats, shaker, choir-style piano. 110-130 BPM",
+              4, 4, 4, "South African praise", 0, {
+                { "R===R===5===R===", "R-R-5-R-O-R-5-A-" },
+                { "C===c===C===c===", "C-c-C-c-C-c-C-c-" },
+                { "P===============", "P===============" },
+                { "a-a-a-a-a-a-a-a-", "a-aaa-aaa-aaa-aa" } } },
+            { "Amapiano worship", "Amapiano feel: steady kick, log-drum bass line, shaker, jazzy piano. 108-115 BPM",
+              4, 4, 4, "Amapiano (log drum)", 0, {
+                { "R=======R=======", "R==R==R===R=R===" },
+                { "C=======c=======", "C==c==C===c=C===" },
+                { "P===============", "P===============" },
+                { "a-------a-------", "a---a---a---a---" } } },
+            { "Zouk praise", "Caribbean zouk, loved in Cameroon: rolling bass, the tibwa rhythm, sweet guitar. 85-100 BPM",
+              4, 4, 4, "Zouk", 0, {
+                { "R==R==5=R==R==A=", "R==R==5=R==R==A=" },
+                { "C=======c=======", "C==c==c=C==c==c=" },
+                { "P===============", "P===============" },
+                { "a-a-a-a-a-a-a-a-", "aa-aa-a-aa-aa-a-" } } },
+            // ---- 3/4 (1.38): hymns like Amazing Grace ---------------------------------
+            { "Gospel waltz (3/4)", "Gentle 3/4: bass on one, piano on two and three, picked guitar. 70-110 BPM",
+              3, 4, 4, "Gospel waltz (3/4)", 1, {
+                { "R===========", "R=======5===" },
+                { "C===========", "B===c===c===" },
+                { "P===========", "P===========" },
+                { "a===a===a===", "a-a-a-a-a-a-" } } },
+            { "3/4 hymn", "Church hymn in 3: block chords on each beat, organ, soft brushes. Any tempo",
+              3, 4, 4, "3/4 hymn (soft)", 1, {
+                { "R===========", "R===R===5===" },
+                { "C===========", "C===C===C===" },
+                { "P===========", "P===========" },
+                { "D===========", "D===U===U===" } } },
+            { "3/4 worship (driving)", "A big worship song in 3: driving bass, strummed guitar, full piano. 120-150 BPM",
+              3, 4, 4, "3/4 worship (driving)", 0, {
+                { "R===R===R===", "R-R-R-5-R-A-" },
+                { "C===c===c===", "C-c-C-c-C-c-" },
+                { "P===========", "P===========" },
+                { "D===D===D===", "D-DUD-DUD-DU" } } },
         };
         return s;
     }
@@ -238,6 +313,37 @@ namespace Backing
     bool fits (const Style& s, int numerator, int denominator)
     {
         return s.numerator == numerator && s.denominator == denominator;
+    }
+
+    bool tempoRange (const Style& s, double& low, double& high)
+    {
+        const juce::String feel (s.feel);
+        const auto at = feel.indexOfIgnoreCase ("BPM");
+        if (at < 0) return false;
+        auto before = feel.substring (0, at).trim();
+        const auto dash = before.lastIndexOfChar ('-');
+        if (dash < 0) return false;
+        auto lowText = before.substring (0, dash);
+        lowText = lowText.substring (lowText.lastIndexOfAnyOf (" ,.:") + 1);
+        const auto highText = before.substring (dash + 1).trim();
+        if (! lowText.containsOnly ("0123456789") || ! highText.containsOnly ("0123456789") || lowText.isEmpty() || highText.isEmpty()) return false;
+        low = lowText.getDoubleValue();
+        high = highText.getDoubleValue();
+        return low > 0.0 && high >= low;
+    }
+
+    int suggestedStyle (int numerator, int denominator, double bpm)
+    {
+        int firstFit = -1;
+        for (int i = 0; i < (int) styles().size(); ++i)
+        {
+            const auto& st = styles()[(size_t) i];
+            if (! fits (st, numerator, denominator)) continue;
+            if (firstFit < 0) firstFit = i;
+            double lo = 0.0, hi = 0.0;
+            if (tempoRange (st, lo, hi) && bpm >= lo && bpm <= hi) return i;
+        }
+        return firstFit;
     }
 
     bool isFullSection (const juce::String& name)
@@ -1322,6 +1428,13 @@ namespace Backing
         std::vector<juce::String> ids;
         for (auto& c : Instruments::all())
             if (groups.contains (c.group)) ids.push_back (c.id);
+        // The orchestra packs (1.39): held strings and brass for the organ's long chords
+        if (player == organ)
+            for (auto* id : { "strings", "stringsSwell", "violins", "cellos", "brass", "frenchHorn" })
+                ids.push_back (id);
+        // The synthesizer (1.40): a synth pad for the organ's chords (synth bass and log drum are in the Bass group)
+        if (player == organ)
+            ids.push_back ("synth");
         // The organ plays long, held chords: your installed strings, choir and pads fit that part too (1.23)
         if (player == organ)
             for (auto& c : SfzFiles::installedChoices())
@@ -1364,7 +1477,7 @@ namespace Backing
         const juce::String name (style.name);
         const auto n = name.toLowerCase();
         if (n.contains ("shout"))                                    return "Praise Break (Shout)";
-        if (n.contains ("ballad") || n.contains ("worship") || n.contains ("hymn") || n.contains ("12/8")) return "Soft Worship Pad";
+        if (n.contains ("ballad") || n.contains ("worship") || n.contains ("hymn") || n.contains ("12/8") || n.contains ("waltz")) return "Soft Worship Pad";
         if (n.contains ("shuffle") || n.contains ("soul"))           return "Gospel Classic";
         return "Gospel Classic";
     }
@@ -1540,10 +1653,12 @@ namespace Backing
             const char* type = instrumentId == "organ" ? OrganPlugin::xmlTypeName
                              : instrumentId == "rhodes" ? RhodesPlugin::xmlTypeName
                              : instrumentId == "pad" ? PadPlugin::xmlTypeName
+                             : Instruments::find (instrumentId) != nullptr && Instruments::find (instrumentId)->kind == Instruments::Kind::synth ? SynthPlugin::xmlTypeName
                              : instrumentId == "bassGospel" ? BassPlugin::xmlTypeName : SamplerPlugin::xmlTypeName;
             if (auto p = edit.getPluginCache().createNewPlugin (type, {}))
             {
                 if (auto* s = dynamic_cast<SamplerPlugin*> (p.get())) s->instrumentId = instrumentId;
+                if (auto* sy = dynamic_cast<SynthPlugin*> (p.get())) sy->chooseInstrument (instrumentId);
                 t->pluginList.insertPlugin (p, 0, nullptr);
             }
             return t.get();
@@ -1838,6 +1953,7 @@ namespace Backing
                     const juce::String styleName (style.name);
                     lo.ballad = styleName.containsIgnoreCase ("ballad") || styleName.containsIgnoreCase ("worship") || styleName.containsIgnoreCase ("hymn")
                                 || styleName.containsIgnoreCase ("12/8") || style.stepsPerBeat <= 2;
+                    if (styleName.containsIgnoreCase ("driving")) lo.ballad = false;     // an anthem, not a ballad (1.38)
                     int answers = 0;
                     bool fromMelody = false;
                     auto keyAt = [&edit, key] (double b) { return KeyChanges::keyAt (edit, key, b); };
@@ -2007,7 +2123,12 @@ namespace Backing
                     if (ok && firstFit == 0) firstFit = (int) i + 1;
                     if (ok && (int) i == saved.style && e.state.hasProperty ("gpsBandStyle")) styleBox.setSelectedId ((int) i + 1, juce::dontSendNotification);
                 }
-                if (styleBox.getSelectedId() == 0) styleBox.setSelectedId (firstFit, juce::dontSendNotification);
+                if (styleBox.getSelectedId() == 0)
+                {
+                    // No style chosen yet: one written for this song's tempo (1.38)
+                    const auto suggested = suggestedStyle (num, den, e.tempoSequence.getTempos()[0]->getBpm());
+                    styleBox.setSelectedId (suggested >= 0 ? suggested + 1 : firstFit, juce::dontSendNotification);
+                }
                 styleBox.setComponentID ("band.style");
                 styleBox.onChange = [this] { update(); };
                 addAndMakeVisible (styleBox);

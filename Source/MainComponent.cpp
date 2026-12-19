@@ -6,6 +6,7 @@
 #include "BinaryData.h"
 #include "LatencyCheck.h"
 #include "Dialogs.h"
+#include "Psalmist.h"
 
 //==============================================================================
 MainComponent::MainComponent()
@@ -77,6 +78,20 @@ MainComponent::MainComponent()
     remoteButton.onClick = [this] { RemoteServer::showWindow (remote); };
     addAndMakeVisible (remoteButton);
     remote.onOpenSong = [this] (const juce::String& id) { openSongInStudio (id); };
+    // 1.41: a Psalmist "Send to Studio" file chosen on the phone opens the usual import window
+    remote.onPsalmistFile = [this] (const juce::File& f)
+    {
+        showPage (Page::library);
+        libraryPage.importPsalmistFile (f);
+    };
+    // The song's finished work (chords, key changes, sections) is kept for "Send to Psalmist" on every save
+    studio.onSaved = [this]
+    {
+        if (auto* e = studio.getEdit())
+            if (const auto* song = songLibrary.find (studio.getOpenSongId()))
+                Psalmist::saveFinished (*e, *song, songLibrary.getSongFolder (song->id));
+    };
+    Psalmist::beforeExport = [this] { studio.save(); };
     remote.onChanged  = [this] { studioPage.refreshAfterRemote(); };
     if (StudioEngine::getSetting ("remoteOn", 0) != 0)
         remote.start();

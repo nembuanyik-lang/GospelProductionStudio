@@ -7,6 +7,10 @@
 #include "QrCode.h"
 #include "StudioLookAndFeel.h"
 #include "BinaryData.h"
+#include "Psalmist.h"
+#if ! JUCE_WINDOWS
+ #include <csignal>
+#endif
 
 namespace
 {
@@ -61,6 +65,10 @@ RemoteServer::~RemoteServer()
 bool RemoteServer::start()
 {
     if (listening.load()) return true;
+   #if ! JUCE_WINDOWS
+    // A phone that leaves mid-transfer must not stop the app (writing to a closed connection raises SIGPIPE)
+    std::signal (SIGPIPE, SIG_IGN);
+   #endif
     for (int p = 8765; p <= 8775; ++p)
     {
         auto s = std::make_unique<juce::StreamingSocket>();
@@ -163,6 +171,7 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
     juce::MemoryBlock data;
     char buf[4096];
     int headEnd = -1, contentLength = 0;
+    juce::int64 fullLength = 0;                     // an upload (1.41) can be much bigger than a command
     const auto deadline = juce::Time::getMillisecondCounter() + 4000;
     while (juce::Time::getMillisecondCounter() < deadline && data.getSize() < 32768)
     {
@@ -178,7 +187,10 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
             {
                 for (auto line : juce::StringArray::fromLines (text.substring (0, headEnd)))
                     if (line.startsWithIgnoreCase ("content-length:"))
-                        contentLength = juce::jlimit (0, 16384, line.fromFirstOccurrenceOf (":", false, false).trim().getIntValue());
+                    {
+                        fullLength = line.fromFirstOccurrenceOf (":", false, false).trim().getLargeIntValue();
+                        contentLength = (int) juce::jlimit ((juce::int64) 0, (juce::int64) 16384, fullLength);
+                    }
             }
         }
         if (headEnd >= 0 && (int) data.getSize() >= headEnd + 4 + contentLength) break;
@@ -190,15 +202,115 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
     const auto path = first.fromFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf (" ", false, false);
     const auto body = text.substring (headEnd + 4);
 
+    // ---- 1.42: Psalmist's Studio remote is a secure website on the phone: it may read our answers (CORS),
+    //      and Chrome asks once before it reaches the laptop ("Local Network Access")
+    const bool isApi = path.startsWith ("/api/");
+    const juce::String cors = isApi ? juce::String ("Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+                                                    "Access-Control-Allow-Headers: Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\n")
+                                    : juce::String();
+    if (method == "OPTIONS" && isApi)
+    {
+        const auto head = "HTTP/1.1 204 No Content\r\n" + cors + "Access-Control-Max-Age: 600\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        s->write (head.toRawUTF8(), (int) head.getNumBytesAsUTF8());
+        s->close();
+        return;
+    }
+
+    auto tokenIn = [&path]
+    {
+        for (auto kv : juce::StringArray::fromTokens (path.fromFirstOccurrenceOf ("?", false, false), "&", {}))
+            if (kv.startsWith ("t=")) return kv.substring (2);
+        return juce::String();
+    };
+    auto reply = [&s, &cors] (int code, const juce::String& json)
+    {
+        const juce::String reason = code == 200 ? "OK" : code == 401 ? "Unauthorized" : code == 413 ? "Payload Too Large" : code == 404 ? "Not Found" : "Bad Request";
+        const auto head = "HTTP/1.1 " + juce::String (code) + " " + reason + "\r\n" + cors + "Content-Type: application/json\r\nContent-Length: "
+                        + juce::String ((int) json.getNumBytesAsUTF8()) + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+        s->write (head.toRawUTF8(), (int) head.getNumBytesAsUTF8());
+        s->write (json.toRawUTF8(), (int) json.getNumBytesAsUTF8());
+        s->close();
+    };
+    const auto route = path.upToFirstOccurrenceOf ("?", false, false);
+
+    // ---- A file from Psalmist ("Send to Studio"): up to 300 MB, read to a file, then the import window on the laptop
+    if (route == "/api/psalmist/import" && method == "POST")
+    {
+        if (! tokenOk (tokenIn())) { reply (401, R"({"error":"Not paired"})"); return; }
+        if (fullLength <= 0 || fullLength > (juce::int64) 300 * 1024 * 1024) { reply (413, R"({"error":"The file is empty or bigger than 300 MB"})"); return; }
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("GospelProductionStudio").getChildFile ("From phone");
+        dir.createDirectory();
+        // A zip (it starts with "PK") or a backup .json
+        const auto already = (int) data.getSize() - (headEnd + 4);
+        const bool isZip = already < 2 || (static_cast<const char*> (data.getData())[headEnd + 4] == 'P' && static_cast<const char*> (data.getData())[headEnd + 5] == 'K');
+        const auto file = dir.getNonexistentChildFile ("From Psalmist " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M"), isZip ? ".zip" : ".json", false);
+        juce::int64 written = 0;
+        {
+            juce::FileOutputStream out (file);
+            if (! out.openedOk()) { reply (400, R"({"error":"Could not save the file on the laptop"})"); return; }
+            if (already > 0)
+            {
+                const auto n = (int) juce::jmin ((juce::int64) already, fullLength);
+                out.write (static_cast<const char*> (data.getData()) + headEnd + 4, (size_t) n);
+                written += n;
+            }
+            std::vector<char> chunk (65536);
+            const auto until = juce::Time::getMillisecondCounter() + 120000;      // two minutes for the whole file
+            while (written < fullLength && juce::Time::getMillisecondCounter() < until)
+            {
+                if (s->waitUntilReady (true, 5000) <= 0) continue;
+                const int n = s->read (chunk.data(), (int) juce::jmin ((juce::int64) chunk.size(), fullLength - written), false);
+                if (n <= 0) break;
+                out.write (chunk.data(), (size_t) n);
+                written += n;
+            }
+        }
+        if (written < fullLength) { file.deleteFile(); reply (400, R"({"error":"The file did not arrive completely. Try again."})"); return; }
+        const auto songs = Psalmist::countSongs (file);
+        if (songs == 0) { file.deleteFile(); reply (400, R"({"error":"This is not a Psalmist file with songs."})"); return; }
+        juce::MessageManager::callAsync ([this, file, life = life]
+        {
+            if (life->load() && onPsalmistFile) onPsalmistFile (file);
+        });
+        auto o = obj();
+        o.getDynamicObject()->setProperty ("ok", true);
+        o.getDynamicObject()->setProperty ("songs", songs);
+        o.getDynamicObject()->setProperty ("message", "The Studio received " + juce::String (songs) + (songs == 1 ? " song" : " songs") + ". Choose " + (songs == 1 ? "it" : "them") + " on the laptop.");
+        reply (200, toJson (o));
+        return;
+    }
+
+    // ---- A finished song waiting in the outbox: the zip itself
+    if (route.startsWith ("/api/psalmist/outbox/") && method == "GET")
+    {
+        if (! tokenOk (tokenIn())) { reply (401, R"({"error":"Not paired"})"); return; }
+        const auto id = route.fromFirstOccurrenceOf ("/api/psalmist/outbox/", false, false);
+        const auto file = Psalmist::outboxFile (id);
+        std::unique_ptr<juce::FileInputStream> in (file.existsAsFile() ? file.createInputStream().release() : nullptr);
+        if (in == nullptr) { reply (404, R"({"error":"This song is no longer waiting. Send it again from the Studio."})"); return; }
+        const auto safeName = file.getFileName().removeCharacters ("\"\\\r\n");
+        const auto head = "HTTP/1.1 200 OK\r\n" + cors + "Content-Type: application/zip\r\nContent-Disposition: attachment; filename=\"" + safeName
+                        + "\"\r\nContent-Length: " + juce::String (file.getSize()) + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+        s->write (head.toRawUTF8(), (int) head.getNumBytesAsUTF8());
+        std::vector<char> chunk (65536);
+        while (! in->isExhausted())
+        {
+            const auto n = in->read (chunk.data(), (int) chunk.size());
+            if (n <= 0 || s->write (chunk.data(), n) <= 0) break;
+        }
+        s->close();
+        return;
+    }
+
     if (path.startsWith ("/api/live"))
     {
         const auto token = path.fromFirstOccurrenceOf ("t=", false, false).upToFirstOccurrenceOf ("&", false, false);
         if (tokenOk (token) && liveClients.load() < 4)
         {
-            streamLive (*s);
+            streamLive (*s, cors);
             return;
         }
-        const juce::String no = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        const juce::String no = "HTTP/1.1 401 Unauthorized\r\n" + cors + "Content-Length: 0\r\nConnection: close\r\n\r\n";
         s->write (no.toRawUTF8(), (int) no.getNumBytesAsUTF8());
         return;
     }
@@ -217,7 +329,7 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
         out.append (reply.toRawUTF8(), reply.getNumBytesAsUTF8());
     }
     const juce::String reason = status == 200 ? "OK" : status == 401 ? "Unauthorized" : status == 429 ? "Too Many Requests" : "Not Found";
-    const auto head = "HTTP/1.1 " + juce::String (status) + " " + reason + "\r\nContent-Type: " + type
+    const auto head = "HTTP/1.1 " + juce::String (status) + " " + reason + "\r\n" + cors + "Content-Type: " + type
                     + "\r\nContent-Length: " + juce::String ((int) out.getSize())
                     + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
     s->write (head.toRawUTF8(), (int) head.getNumBytesAsUTF8());
@@ -225,10 +337,10 @@ void RemoteServer::serve (std::unique_ptr<juce::StreamingSocket> s)
     s->close();
 }
 
-void RemoteServer::streamLive (juce::StreamingSocket& s)
+void RemoteServer::streamLive (juce::StreamingSocket& s, const juce::String& cors)
 {
     ++liveClients;
-    const juce::String head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\nretry: 1000\n\n";
+    const juce::String head = "HTTP/1.1 200 OK\r\n" + cors + "Content-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\nretry: 1000\n\n";
     bool ok = s.write (head.toRawUTF8(), (int) head.getNumBytesAsUTF8()) > 0;
     juce::uint32 sentState = 0, sentMeters = 0;
     auto lastWrite = juce::Time::getMillisecondCounter();
@@ -402,6 +514,28 @@ juce::String RemoteServer::handle (const juce::String& method, const juce::Strin
         if (path == "/api/state")  { const juce::ScopedLock sl (lock); return stateJson; }
         if (path == "/api/lyrics") { const juce::ScopedLock sl (lock); return lyricsJson; }
         if (path == "/api/songs")  { const juce::ScopedLock sl (lock); return songsJson; }
+        if (path == "/api/psalmist/outbox")
+        {
+            // The finished songs waiting for Psalmist (1.42), newest first
+            juce::Array<juce::var> list;
+            for (auto& item : Psalmist::outbox())
+            {
+                auto o = obj();
+                o.getDynamicObject()->setProperty ("id", item.id);
+                o.getDynamicObject()->setProperty ("title", item.title);
+                o.getDynamicObject()->setProperty ("size", item.size);
+                o.getDynamicObject()->setProperty ("createdAt", item.createdAt);
+                list.add (o);
+            }
+            return toJson (juce::var (list));
+        }
+        if (path == "/api/psalmist/outbox/done" && method == "POST")
+        {
+            const auto id = parsed.getProperty ("id", {}).toString();
+            const bool removed = id.isNotEmpty() && Psalmist::removeFromOutbox (id);
+            if (! removed) status = 404;
+            return removed ? juce::String (R"({"ok":true})") : juce::String (R"({"error":"Not in the list"})");
+        }
         if (path == "/api/cmd" && method == "POST")
         {
             const auto cmd = parsed.getProperty ("cmd", {}).toString();

@@ -13,5 +13,6 @@ namespace PsalmistWindow
                    std::function<void()> saveEditsFirst, std::function<void (const juce::String& id)> selectSong);
 
     void chooseFileAndImport (juce::Component& owner, SongLibrary&, std::function<void (const juce::String& id)> selectSong);
+    void importFile (juce::Component& owner, SongLibrary&, const juce::File&, std::function<void (const juce::String& id)> selectSong);
     void sendToPsalmist (juce::Component& owner, SongLibrary&, const juce::String& songId);
 }

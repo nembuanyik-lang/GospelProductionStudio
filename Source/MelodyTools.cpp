@@ -60,7 +60,11 @@ std::vector<std::pair<juce::String, juce::String>> melodyInstruments()
     for (auto& c : SfzFiles::installedChoices())
         if (suitsMelody (c.name))
             out.push_back ({ "sfz:" + c.file.getFullPathName(), c.name });
-    for (auto* id : { "rhodes", "grand", "pad", "organ", "guitar", "guitarNylon" })
+    // The orchestra packs (1.39), once downloaded
+    for (auto* id : { "flute", "oboe", "clarinet", "violins", "cellos", "frenchHorn" })
+        if (auto* c = Instruments::find (id); c != nullptr && SoundPacks::isInstalled (c->pack))
+            out.push_back ({ id, c->name });
+    for (auto* id : { "synthLead", "dx7Piano", "rhodes", "grand", "pad", "organ", "guitar", "guitarNylon" })
         if (auto* c = Instruments::find (id))
             out.push_back ({ id, c->name });
     return out;
@@ -69,7 +73,7 @@ std::vector<std::pair<juce::String, juce::String>> melodyInstruments()
 juce::String bestLeadSound()
 {
     const auto list = melodyInstruments();
-    for (auto* wanted : { "Tenor Sax", "Flute (solo)", "Alto Sax", "Violins", "Soprano Sax" })
+    for (auto* wanted : { "Tenor Sax", "Flute (VSCO 2)", "Flute (solo)", "Alto Sax", "Violins (VSCO 2)", "Violins", "Soprano Sax" })
         for (auto& [id, name] : list)
             if (name == wanted) return id;
     return "rhodes";

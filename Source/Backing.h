@@ -41,6 +41,11 @@ namespace Backing
 
     const std::vector<Style>& styles();
     bool fits (const Style&, int numerator, int denominator);
+    // The tempo range a style is written for, read from its feel line ("95-120 BPM"); false if it has none (1.38)
+    bool tempoRange (const Style&, double& low, double& high);
+    // The first style that fits the time signature and whose tempo range holds the song's tempo;
+    // otherwise the first that fits; -1 when none fits (1.38)
+    int suggestedStyle (int numerator, int denominator, double bpm);
 
     struct Settings
     {
