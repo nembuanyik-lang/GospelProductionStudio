@@ -11,6 +11,7 @@ on the user's own connection. For each pack it:
   5. zips the pack and lists it in packs.json with its size.
 
 Usage:  python3 tools/make_sound_packs.py --out dist [--only id,id] [--source id=/local/archive]
+        (--source vsco=/path/to/VSCO-2-CE uses a local copy of the orchestra)
 """
 import argparse, concurrent.futures, hashlib, json, os, re, shutil, subprocess, sys, tarfile, urllib.parse, urllib.request, zipfile
 
@@ -60,6 +61,73 @@ PACKS = [
                      "Djembe and talking drum keep the built-in sound.",
          licence="CC0", credit="Versilian Community Sample Library by Versilian Studios",
          builder="vcsl_percussion", quality=5),
+]
+
+
+# 1.39: VSCO 2 Community Edition. Each part: words to find its SFZ (any one list, every word in it),
+# words to find its samples if there is no SFZ, and the lowest note it plays when sections are combined.
+SUS_OUT = ("pizz", "spic", "stac", "trem", "harm", "mute", "sord", "short", "marc", "col", "legno", "trill", "release", "rel_")
+STRINGS_SUS = [
+    dict(what="basses (sustain)",  sfz=[["contrabass", "sus"], ["double", "bass", "sus"], ["basses", "sus"], ["contrabass", "long"]],
+         wav=["contrabass", "sus"], exclude=SUS_OUT + ("trombone", "tuba", "clarinet", "drum"), range=(0, 127)),
+    dict(what="cellos (sustain)",  sfz=[["cello", "sect", "sus"], ["cello", "ens", "sus"], ["celli", "sus"], ["cello", "sus"]],
+         wav=["cello section", "sus"], exclude=SUS_OUT + ("solo",), range=(36, 127)),
+    dict(what="violas (sustain)",  sfz=[["viola", "sect", "sus"], ["viola", "ens", "sus"], ["violas", "sus"], ["viola", "sus"]],
+         wav=["viola section", "sus"], exclude=SUS_OUT + ("solo",), range=(60, 127)),
+    dict(what="violins (sustain)", sfz=[["violin", "sect", "sus"], ["vln", "ens", "sus"], ["violin", "ens", "sus"], ["violins", "sus"], ["violin", "sus"]],
+         wav=["violin section", "sus"], exclude=SUS_OUT + ("solo",), range=(67, 127)),
+]
+STRINGS_PIZZ = [
+    dict(what="basses (pizzicato)",  sfz=[["contrabass", "pizz"], ["double", "bass", "pizz"], ["basses", "pizz"]], wav=["contrabass", "pizz"], range=(0, 127)),
+    dict(what="cellos (pizzicato)",  sfz=[["cello", "sect", "pizz"], ["cello", "ens", "pizz"], ["cello", "pizz"]], wav=["cello section", "pizz"], exclude=("solo",), range=(40, 127)),
+    dict(what="violas (pizzicato)",  sfz=[["viola", "sect", "pizz"], ["viola", "ens", "pizz"], ["viola", "pizz"]], wav=["viola section", "pizz"], exclude=("solo",), range=(57, 127)),
+    dict(what="violins (pizzicato)", sfz=[["violin", "sect", "pizz"], ["vln", "ens", "pizz"], ["violin", "pizz"]], wav=["violin section", "pizz"], exclude=("solo",), range=(67, 127)),
+]
+BRASS_SUS = [
+    dict(what="tuba (sustain)",       sfz=[["tuba", "sus"], ["tuba", "long"]], wav=["tuba", "sus"], exclude=SUS_OUT, range=(0, 127)),
+    dict(what="trombones (sustain)",  sfz=[["trombone", "sus"], ["tbn", "sus"], ["trombone", "long"]], wav=["trombone", "sus"], exclude=SUS_OUT, range=(40, 127)),
+    dict(what="horns (sustain)",      sfz=[["horn", "sus"], ["horn", "long"]], wav=["horn", "sus"], exclude=SUS_OUT + ("english",), range=(53, 127)),
+    dict(what="trumpets (sustain)",   sfz=[["trumpet", "sus"], ["tpt", "sus"], ["trumpet", "long"]], wav=["trumpet", "sus"], exclude=SUS_OUT, range=(64, 127)),
+]
+BRASS_SHORT = [
+    dict(what="trombones (short)", sfz=[["trombone", "stac"], ["trombone", "short"], ["trombone", "marc"]], wav=["trombone", "stac"], range=(0, 127)),
+    dict(what="horns (short)",     sfz=[["horn", "stac"], ["horn", "short"], ["horn", "marc"]], wav=["horn", "stac"], exclude=("english",), range=(53, 127)),
+    dict(what="trumpets (short)",  sfz=[["trumpet", "stac"], ["trumpet", "short"], ["trumpet", "marc"]], wav=["trumpet", "stac"], range=(64, 127)),
+]
+def solo(what, words, wav, exclude=SUS_OUT):
+    return [dict(what=what, sfz=words, wav=wav, exclude=exclude, range=(0, 127))]
+STRINGS_OPCODES = {"ampeg_attack": "0.08", "ampeg_release": "0.6"}
+PACKS += [
+    dict(id="strings-vsco", name="Orchestral Strings (VSCO 2)", category="Orchestra", version="1", builder="vsco", quality=4,
+         description="Real string sections: violins, violas, cellos and basses combined into one String Section that holds a chord "
+                     "as long as you like, a slow-swell version for worship, pizzicato, and violins and cellos on their own.",
+         licence="CC0", credit="VSCO 2 Community Edition by Versilian Studios (Sam Gossner, Simon Dalzell, Elan Hickler)",
+         instruments=[
+             dict(name="String Section (VSCO 2)", file="StringSection.sfz", parts=STRINGS_SUS, loop=True, opcodes=STRINGS_OPCODES,
+                  variants=[dict(name="Strings: slow swell (VSCO 2)", file="StringsSwell.sfz", opcodes={"ampeg_attack": "0.9", "ampeg_release": "1.4"})]),
+             dict(name="Pizzicato Strings (VSCO 2)", file="Pizzicato.sfz", parts=STRINGS_PIZZ, loop=False, opcodes={"ampeg_release": "0.25"}),
+             dict(name="Violins (VSCO 2)", file="Violins.sfz", parts=[STRINGS_SUS[3]], loop=True, opcodes=STRINGS_OPCODES),
+             dict(name="Cellos (VSCO 2)", file="Cellos.sfz", parts=[STRINGS_SUS[1]], loop=True, opcodes=STRINGS_OPCODES),
+         ]),
+    dict(id="brass-vsco", name="Orchestral Brass (VSCO 2)", category="Orchestra", version="1", builder="vsco", quality=4,
+         description="Trumpets, horns, trombones and tuba: a Brass Section for held chords and Brass Stabs for praise hits.",
+         licence="CC0", credit="VSCO 2 Community Edition by Versilian Studios (Sam Gossner, Simon Dalzell, Elan Hickler)",
+         instruments=[
+             dict(name="Brass Section (VSCO 2)", file="BrassSection.sfz", parts=BRASS_SUS, loop=True, opcodes={"ampeg_attack": "0.03", "ampeg_release": "0.35"}),
+             dict(name="Brass Stabs (VSCO 2)", file="BrassStabs.sfz", parts=BRASS_SHORT, loop=False, opcodes={"ampeg_release": "0.2"}),
+             dict(name="French Horn (VSCO 2)", file="Horn.sfz", parts=[BRASS_SUS[2]], loop=True, opcodes={"ampeg_attack": "0.04", "ampeg_release": "0.45"}),
+         ]),
+    dict(id="woodwinds-vsco", name="Orchestral Woodwinds (VSCO 2)", category="Orchestra", version="1", builder="vsco", quality=4,
+         description="Flute, oboe and clarinet, recorded in a hall. Sweet melodies and answers between your lines.",
+         licence="CC0", credit="VSCO 2 Community Edition by Versilian Studios (Sam Gossner, Simon Dalzell, Elan Hickler)",
+         instruments=[
+             dict(name="Flute (VSCO 2)", file="Flute.sfz", parts=solo("flute (sustain)", [["flute", "sus"], ["flute", "vib"], ["flute", "long"]], ["flute", "sus"], SUS_OUT + ("alto", "piccolo")),
+                  loop=True, opcodes={"ampeg_attack": "0.03", "ampeg_release": "0.3"}),
+             dict(name="Oboe (VSCO 2)", file="Oboe.sfz", parts=solo("oboe (sustain)", [["oboe", "sus"], ["oboe", "vib"], ["oboe", "long"]], ["oboe", "sus"]),
+                  loop=True, opcodes={"ampeg_attack": "0.02", "ampeg_release": "0.3"}),
+             dict(name="Clarinet (VSCO 2)", file="Clarinet.sfz", parts=solo("clarinet (sustain)", [["clarinet", "sus"], ["clarinet", "long"]], ["clarinet", "sus"], SUS_OUT + ("bass",)),
+                  loop=True, opcodes={"ampeg_attack": "0.02", "ampeg_release": "0.3"}),
+         ]),
 ]
 
 AUDIO = (".wav", ".flac", ".ogg", ".aif", ".aiff")
@@ -557,6 +625,374 @@ def build_vcsl_percussion(pack, work, pack_dir, cache, overrides):
         raise SystemExit("No percussion recordings were found in VCSL")
     return [dict(name="African Percussion", sfz="Percussion.sfz"), dict(name="Balafon", sfz="Balafon.sfz")]
 
+# ---------------------------------------------------------------------------
+#  1.39: orchestral strings, brass and woodwinds from VSCO 2 Community Edition (CC0).
+#  The SFZ files and samples are read straight from GitHub (only the files used are
+#  downloaded). Sections are combined by register (violins on top, violas, cellos,
+#  basses below), mod-wheel dynamics become velocity layers, and long notes get a
+#  crossfaded loop so a chord can be held for as long as the song needs.
+VSCO_REPO = "sgossner/VSCO-2-CE"
+VSCO_REFS = ("SFZ", "1.1.0", "master")
+
+def gh_tree(repo, ref, cache):
+    os.makedirs(cache, exist_ok=True)
+    listing = os.path.join(cache, re.sub(r"\W+", "_", f"{repo}-{ref}") + "-tree.json")
+    if not os.path.exists(listing):
+        url = f"https://api.github.com/repos/{repo}/git/trees/{urllib.parse.quote(ref)}?recursive=1"
+        req = urllib.request.Request(url, headers={"User-Agent": "GospelProductionStudio-packs", "Accept": "application/vnd.github+json"})
+        token = os.environ.get("GITHUB_TOKEN")
+        if token:
+            req.add_header("Authorization", "Bearer " + token)
+        try:
+            with urllib.request.urlopen(req) as r, open(listing, "wb") as f:
+                f.write(r.read())
+        except Exception as e:
+            log(f"  {repo} at {ref}: not listed ({e})")
+            return []
+    tree = json.load(open(listing))
+    if tree.get("truncated"):
+        log(f"  warning: the file list of {repo} at {ref} was cut short")
+    return sorted(e["path"] for e in tree.get("tree", []) if e.get("type") == "blob")
+
+def gh_fetch(repo, ref, path, cache):
+    target = os.path.join(cache, re.sub(r"\W+", "_", f"{repo}-{ref}"), path)
+    if os.path.exists(target):
+        return target
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    quoted = urllib.parse.quote(path)
+    for base in (f"https://raw.githubusercontent.com/{repo}/{ref}/", f"https://media.githubusercontent.com/media/{repo}/{ref}/"):
+        req = urllib.request.Request(base + quoted, headers={"User-Agent": "GospelProductionStudio-packs"})
+        try:
+            with urllib.request.urlopen(req) as r:
+                data = r.read()
+        except Exception:
+            continue
+        if not data.startswith(b"version https://git-lfs"):
+            with open(target + ".part", "wb") as f:
+                f.write(data)
+            os.replace(target + ".part", target)
+            return target
+    return None
+
+class VscoSource:
+    """The VSCO 2 CE files: a local copy (--source vsco=/path) or GitHub."""
+    def __init__(self, cache, local):
+        self.cache, self.local, self.ref, self.paths = cache, local, None, []
+        if local:
+            for root, _, files in os.walk(local):
+                for f in files:
+                    self.paths.append(os.path.relpath(os.path.join(root, f), local).replace(os.sep, "/"))
+            self.paths.sort()
+        else:
+            for ref in VSCO_REFS:
+                self.paths = gh_tree(VSCO_REPO, ref, cache)
+                if any(p.lower().endswith(".sfz") for p in self.paths):
+                    self.ref = ref
+                    break
+            if not self.ref and self.paths:
+                self.ref = VSCO_REFS[-1]
+        self.lower = {p.lower(): p for p in self.paths}
+        self.sfz = [p for p in self.paths if p.lower().endswith(".sfz")]
+        self.wav = [p for p in self.paths if p.lower().endswith((".wav", ".flac"))]
+        log(f"  VSCO 2 CE ({self.ref or 'local copy'}): {len(self.paths)} files, {len(self.sfz)} SFZ, {len(self.wav)} samples")
+        if self.sfz:
+            log("  SFZ files: " + ", ".join(self.sfz[:80]) + (" ..." if len(self.sfz) > 80 else ""))
+
+    def fetch(self, path):
+        real = self.lower.get(path.lower(), path)
+        if self.local:
+            p = os.path.join(self.local, real)
+            return p if os.path.isfile(p) else None
+        return gh_fetch(VSCO_REPO, self.ref, real, self.cache)
+
+def norm_path(path):
+    out = []
+    for part in path.replace("\\", "/").split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if out:
+                out.pop()
+            continue
+        out.append(part)
+    return "/".join(out)
+
+def pick_path(candidates, words_any, prefer=(), exclude=()):
+    """The candidate whose path holds every word of one of the word lists; preferred words win, excluded ones rule out."""
+    best, best_score = None, None
+    for p in candidates:
+        t = p.lower()
+        toks = set(tokens_of(p))
+        def has(w): return w in toks or w in t
+        if any(has(w) for w in exclude):
+            continue
+        for i, words in enumerate(words_any):
+            if all(has(w) for w in words):
+                score = (i, -sum(1 for w in prefer if has(w)), len(p))
+                if best_score is None or score < best_score:
+                    best, best_score = p, score
+                break
+    return best
+
+def mirror_sfz(src, sfz_path, dest):
+    """Download an SFZ, its #includes and every sample it names into dest (same layout). Returns the local SFZ path."""
+    def get_text(path, depth=0):
+        local = src.fetch(path)
+        if not local:
+            return None
+        target = os.path.join(dest, path)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copyfile(local, target)
+        text = open(target, encoding="utf-8", errors="replace").read()
+        if depth < 8:
+            for inc in re.findall(r'#include\s+"([^"]+)"', text):
+                get_text(norm_path(os.path.dirname(path) + "/" + inc), depth + 1)
+        return target
+    top = get_text(sfz_path)
+    if not top:
+        return None
+    defines = {}
+    text = preprocess(top, defines)
+    default_path = ""
+    m = re.search(r"default_path\s*=\s*(.+?)(?=\s+\w+=|\s*<|$)", text, re.M)
+    if m:
+        default_path = m.group(1).strip()
+    samples = set(m.group(1).strip() for m in re.finditer(r"sample\s*=\s*(.+?\.(?:wav|flac|ogg))", text, re.I))
+    base = os.path.dirname(sfz_path)
+    jobs = []
+    for s in samples:
+        rel = norm_path(base + "/" + default_path + s)
+        jobs.append(rel)
+    got = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        for rel, local in zip(jobs, ex.map(src.fetch, jobs)):
+            if local:
+                target = os.path.join(dest, src.lower.get(rel.lower(), rel))
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                if not os.path.exists(target):
+                    shutil.copyfile(local, target)
+                got += 1
+    log(f"    {sfz_path}: {got} of {len(jobs)} samples")
+    return top if got else None
+
+def dynamics_to_velocity(regions):
+    """Mod-wheel (or expression) dynamics layers become velocity layers: harder playing, louder section."""
+    ccs = [cc for cc in ("1", "11", "2") if any(("locc" + cc) in r or ("hicc" + cc) in r or ("xfin_locc" + cc) in r for r in regions)]
+    cc = ccs[0] if ccs else None
+    for r in regions:
+        if cc:
+            for a, b in (("locc", "lovel"), ("hicc", "hivel"), ("xfin_locc", "xfin_lovel"), ("xfin_hicc", "xfin_hivel"),
+                         ("xfout_locc", "xfout_lovel"), ("xfout_hicc", "xfout_hivel")):
+                if a + cc in r:
+                    r[b] = str(max(1 if b == "lovel" else 0, min(127, int(float(r.pop(a + cc))))))
+            if "lovel" in r and int(r["lovel"]) <= 1:
+                r["lovel"] = "1"
+        for k in [k for k in r if re.fullmatch(r"(lo|hi)cc\d+|xf(in|out)_(lo|hi)cc\d+|amplitude_oncc\d+|.*_oncc\d+|.*_curvecc\d+", k)]:
+            del r[k]
+        if cc:
+            r.setdefault("amp_veltrack", "60")
+    return regions
+
+def wav_regions(src, files, dest, loop):
+    """No SFZ: build regions from the sample names (note, dynamic _vN or p/mf/f, round robin _rrN)."""
+    by_note = {}
+    for p in files:
+        n = note_from_name(os.path.basename(p))
+        if n is None:
+            continue
+        name = os.path.basename(p).lower()
+        m = re.search(r"(?:_|-)v(\d+)", name)
+        dyn = int(m.group(1)) if m else next((i for i, w in enumerate(("pp", "p", "mp", "mf", "f", "ff")) if re.search(r"(?:_|-)" + w + r"(?:_|-|\.)", name)), 0)
+        by_note.setdefault(n, []).append((dyn, p))
+    keys = sorted(by_note)
+    regions = []
+    for i, k in enumerate(keys):
+        lo = max(0, k - 7) if i == 0 else (keys[i - 1] + k) // 2 + 1
+        hi = min(127, k + 7) if i + 1 == len(keys) else (k + keys[i + 1]) // 2
+        dyns = sorted({d for d, _ in by_note[k]})
+        for di, d in enumerate(dyns):
+            lv = 1 + di * 127 // len(dyns)
+            hv = 127 if di + 1 == len(dyns) else (di + 1) * 127 // len(dyns)
+            same = [p for dd, p in by_note[k] if dd == d]
+            for ri, p in enumerate(same):
+                local = src.fetch(p)
+                if not local:
+                    continue
+                target = os.path.join(dest, p)
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                if not os.path.exists(target):
+                    shutil.copyfile(local, target)
+                r = dict(sample=target, lokey=str(lo), hikey=str(hi), pitch_keycenter=str(k), lovel=str(lv), hivel=str(hv), amp_veltrack="60")
+                if len(same) > 1:
+                    r["lorand"], r["hirand"] = f"{ri / len(same):.3f}", f"{(ri + 1) / len(same):.3f}"
+                regions.append(r)
+    return regions
+
+def clip_to_range(regions, lo, hi, stretch_low, stretch_high):
+    out = []
+    for r in regions:
+        a, b = int(r.get("lokey", 0)), int(r.get("hikey", 127))
+        if b < lo or a > hi:
+            continue
+        r = dict(r)
+        r["lokey"], r["hikey"] = str(max(a, lo)), str(min(b, hi))
+        out.append(r)
+    # Reach the edges of the range (a few notes past the recorded top or bottom)
+    if out:
+        top = max(int(r["hikey"]) for r in out)
+        bottom = min(int(r["lokey"]) for r in out)
+        for r in out:
+            if stretch_high and int(r["hikey"]) == top:
+                r["hikey"] = str(min(hi, top + 7))
+            if stretch_low and int(r["lokey"]) == bottom:
+                r["lokey"] = str(max(lo, bottom - 7))
+    return out
+
+def audio_info(path):
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,channels",
+                          "-of", "csv=p=0", path], check=True, stdout=subprocess.PIPE, text=True).stdout.strip().split(",")
+    return int(out[0]), int(out[1])
+
+def find_loop(path):
+    """Where a long note can loop: inside the steady part, after the attack, before the release. Frames at the file's rate."""
+    import math
+    rate, _ = audio_info(path)
+    low = 11025
+    a = decode(path, low)
+    hop = low // 20
+    env = []
+    for i in range(0, len(a) - hop, hop):
+        e = sum(a[j] * a[j] for j in range(i, i + hop, 4)) / (hop / 4)
+        env.append(10 * math.log10(e + 1e-12))
+    if len(env) < 30:                       # shorter than 1.5 s: no loop
+        return None
+    peak = max(env)
+    attack = next(i for i, v in enumerate(env) if v >= peak - 6.0) + 3
+    sustain_end = max(i for i, v in enumerate(env) if v >= peak - 12.0)
+    end = min(sustain_end, int(len(env) * 0.9))
+    if end - attack < 16:                   # under 0.8 s of steady sound
+        return None
+    length = max(16, min(int((end - attack) * 0.6), 80))     # 0.8 to 4 s
+    start = end - length
+    scale = rate / 20.0
+    s, e = int(start * scale), int(end * scale)
+    xf = int(min(0.25 * rate, s * 0.5, (e - s) * 0.4))
+    return (s, e, xf) if xf > rate * 0.02 else None
+
+def convert_looped(src, dst, quality, loop):
+    """Bake a crossfade into the loop's end so the jump back is seamless, cut the file after the loop, then encode."""
+    import array, math
+    if os.path.exists(dst):
+        return
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    rate, ch = audio_info(src)
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", src, "-f", "f32le", "-"], check=True, stdout=subprocess.PIPE).stdout
+    a = array.array("f"); a.frombytes(raw)
+    s, e, xf = loop
+    for i in range(xf):
+        w = (i + 0.5) / xf
+        g_out, g_in = math.cos(w * math.pi / 2), math.sin(w * math.pi / 2)
+        for c in range(ch):
+            d = (e - xf + i) * ch + c
+            q = (s - xf + i) * ch + c
+            a[d] = a[d] * g_out + a[q] * g_in
+    keep = min(len(a), (e + int(rate * 0.05)) * ch)
+    body = a[:keep].tobytes()
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(rate), "-ac", str(ch), "-i", "-",
+                    "-c:a", "libvorbis", "-q:a", str(quality), dst], input=body, check=True)
+
+def vsco_part(src, part, dest):
+    """One section (e.g. the violins' sustain): its regions from the SFZ, or from the sample names."""
+    sfz = pick_path(src.sfz, part["sfz"], part.get("prefer", ()), part.get("exclude", ()))
+    regions = []
+    if sfz:
+        local = mirror_sfz(src, sfz, dest)
+        if local:
+            regions = dynamics_to_velocity(flatten(local))
+            regions = [r for r in regions if r.get("trigger", "attack") in ("attack", "first", "legato")]
+    if not regions and part.get("wav"):
+        folder = [p for p in src.wav if all(w in p.lower() for w in part["wav"]) and not any(w in p.lower() for w in part.get("exclude", ()))]
+        if folder:
+            log(f"    no SFZ for {part['what']}: {len(folder)} samples by name")
+            regions = wav_regions(src, folder, dest, part.get("loop"))
+    log(f"    {part['what']}: " + (f"{len(regions)} regions" + (f" from {sfz}" if sfz else "") if regions else "not found, left out"))
+    return regions
+
+def build_vsco(pack, work, pack_dir, cache, overrides):
+    src = VscoSource(cache, overrides.get("vsco"))
+    if not src.paths:
+        raise SystemExit("VSCO 2 CE could not be listed")
+    dest = os.path.join(work, "vsco-files")
+    used, sample_map, jobs, instruments = set(), {}, [], []
+    order = ["sample", "lokey", "hikey", "pitch_keycenter", "lovel", "hivel"]
+    loops = {}
+
+    for inst in pack["instruments"]:
+        log(f"  {inst['name']}")
+        parts = []
+        for part in inst["parts"]:
+            regions = vsco_part(src, part, dest)
+            if regions:
+                parts.append((part, regions))
+        if not parts:
+            log(f"  {inst['name']}: no samples found, left out")
+            continue
+        # Each section plays its own register; a missing section's notes go to its neighbour
+        combined = []
+        for i, (part, regions) in enumerate(parts):
+            lo = 0 if i == 0 else part.get("range", (0, 127))[0]
+            hi = 127 if i + 1 == len(parts) else parts[i + 1][0].get("range", (0, 127))[0] - 1
+            if len(parts) == 1:
+                lo, hi = 0, 127
+            combined += clip_to_range(regions, lo, hi, i == 0, i + 1 == len(parts))
+        loop = inst.get("loop", False)
+        out_regions = []
+        for r in combined:
+            s = r["sample"]
+            if s not in sample_map:
+                sample_map[s] = "samples/" + safe_name(s, used)
+                lp = find_loop(s) if loop else None
+                loops[s] = lp
+                jobs.append((s, os.path.join(pack_dir, sample_map[s]), lp))
+            r = dict(r)
+            lp = loops.get(s)
+            r["sample"] = sample_map[s]
+            for k in ("loop_mode", "loopmode", "loop_start", "loop_end", "loopstart", "loopend", "trigger", "seq_length", "seq_position"):
+                r.pop(k, None)
+            if lp:
+                r.update(loop_mode="loop_continuous", loop_start=str(lp[0]), loop_end=str(lp[1] - 1))
+            elif not loop:
+                r["loop_mode"] = "no_loop"
+            r.update(inst.get("opcodes", {}))
+            out_regions.append(r)
+        lines = [f"// {inst['name']} - from VSCO 2 Community Edition (CC0), for Gospel Production Studio", "<control> default_path="]
+        for r in out_regions:
+            lines.append("<region> " + " ".join(f"{k}={r[k]}" for k in order + sorted(k for k in r if k not in order) if k in r))
+        open(os.path.join(pack_dir, inst["file"]), "w").write("\n".join(lines) + "\n")
+        looped = sum(1 for r in out_regions if "loop_start" in r)
+        log(f"  {inst['name']}: {len(out_regions)} regions, {looped} looped, keys "
+            f"{min(int(r['lokey']) for r in out_regions)}-{max(int(r['hikey']) for r in out_regions)}")
+        instruments.append(dict(name=inst["name"], sfz=inst["file"]))
+        for extra in inst.get("variants", []):         # the same samples with another envelope (no extra download)
+            vr = [dict(r, **extra["opcodes"]) for r in out_regions]
+            lines = [f"// {extra['name']} - from VSCO 2 Community Edition (CC0), for Gospel Production Studio", "<control> default_path="]
+            for r in vr:
+                lines.append("<region> " + " ".join(f"{k}={r[k]}" for k in order + sorted(k for k in r if k not in order) if k in r))
+            open(os.path.join(pack_dir, extra["file"]), "w").write("\n".join(lines) + "\n")
+            instruments.append(dict(name=extra["name"], sfz=extra["file"]))
+
+    if not instruments:
+        raise SystemExit("No VSCO 2 CE instruments were found for " + pack["name"])
+    log(f"  converting {len(jobs)} samples to Ogg Vorbis (quality {pack['quality']}), {sum(1 for j in jobs if j[2])} with a loop")
+    def job(j):
+        if j[2]:
+            convert_looped(j[0], j[1], pack["quality"], j[2])
+        else:
+            convert(j[0], j[1], pack["quality"])
+    with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as ex:
+        list(ex.map(job, jobs))
+    return instruments
+
 def build_pack(pack, out, work, cache, overrides):
     log(f"\n== {pack['name']} ({pack['id']})")
     pack_dir = os.path.join(work, "packs", pack["id"])
@@ -565,6 +1001,8 @@ def build_pack(pack, out, work, cache, overrides):
     used, sample_map = set(), {}
     if pack.get("builder") == "vcsl_percussion":
         instruments = build_vcsl_percussion(pack, work, pack_dir, cache, overrides)
+    elif pack.get("builder") == "vsco":
+        instruments = build_vsco(pack, work, pack_dir, cache, overrides)
     else:
         for inst in pack["instruments"]:
             build_instrument(inst, work, pack_dir, cache, overrides, used, sample_map)
@@ -612,7 +1050,12 @@ def main():
     wanted = [p for p in PACKS if not a.only or p["id"] in a.only.split(",")]
     manifest = {"format": 1, "packs": []}
     for pack in wanted:
-        manifest["packs"].append(build_pack(pack, a.out, a.work, cache, overrides))
+        try:
+            manifest["packs"].append(build_pack(pack, a.out, a.work, cache, overrides))
+        except (SystemExit, Exception) as e:
+            if not pack.get("builder") == "vsco":
+                raise
+            log(f"  {pack['name']}: left out this time ({e})")
 
     json.dump(manifest, open(os.path.join(a.out, "packs.json"), "w"), indent=1)
     log("\nPacks:")
