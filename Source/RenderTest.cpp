@@ -4,6 +4,10 @@
 #include "MidiFiles.h"
 #include "Folders.h"
 #include "CrashReport.h"
+#include "RangeEdit.h"
+#include "TrackTools.h"
+#include "PlayFeel.h"
+#include "SectionMix.h"
 #include "WavFiles.h"
 #include "Takes.h"
 #include "RenderTest.h"
@@ -28,6 +32,12 @@
 #include "StudioEngine.h"
 #include "ChordTrack.h"
 #include "DeEsserPlugin.h"
+#include "VocalEqPlugin.h"
+#include "VocalCompPlugin.h"
+#include "VocalDelayPlugin.h"
+#include "VocalRiderPlugin.h"
+#include "Overdub.h"
+#include "PitchEdit.h"
 #include "AnalyserPlugin.h"
 #include "Analysis.h"
 #include "Release.h"
@@ -908,13 +918,13 @@ namespace RenderTest
                     names.add (q->getName());
             std::cout << "  chain \"" << Mixing::currentVocalChain (*track) << "\": " << names.joinIntoString (", ")
                       << ", reverb send " << Mixing::getSendDb (*track, Mixing::reverbBus) << " dB"
-                      << (ok && names.size() == 3 ? "  ok" : "  FAILED") << std::endl;
+                      << (ok && names.size() == 4 ? "  ok" : "  FAILED") << std::endl;
             Mixing::applyVocalChain (*track, 4);    // choir: replaces it, no second set
             int count = 0;
             for (auto* q : track->pluginList.getPlugins())
                 if (! Mixing::isMixerPlugin (*q)) ++count;
             std::cout << "  changed to \"" << Mixing::currentVocalChain (*track) << "\": " << count << " effects, delay send "
-                      << Mixing::getSendDb (*track, Mixing::delayBus) << " dB" << (count == 3 ? "  ok" : "  FAILED") << std::endl;
+                      << Mixing::getSendDb (*track, Mixing::delayBus) << " dB" << (count == 4 ? "  ok" : "  FAILED") << std::endl;
             const auto chainOut = folder.getChildFile ("deess_chain.wav");
             renderTo (chainOut);
             std::cout << "  chain renders: " << juce::String (bandDb (chainOut, 0.3, 0.9, 80.0, 3000.0), 1) << " dB in the voice band" << std::endl;
@@ -3672,6 +3682,1055 @@ namespace RenderTest
             CrashReport::markSeen (unseen);
             ok (unseen == made && CrashReport::newestUnseenCrash() == juce::File(), "offered once at the next start, then not again");
             made.deleteFile();
+        }
+
+        void rangeTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "copying bars and sections (1.28):" << std::endl;
+            auto ok = [] (bool good, const juce::String& what) { std::cout << "  " << what << (good ? "  ok" : "  FAILED") << std::endl; };
+            auto near = [] (double a, double b, double tol = 0.01) { return std::abs (a - b) < tol; };
+            const auto file = folder.getChildFile ("range.tracktionedit");
+            file.deleteFile();
+            auto edit = te::createEmptyEdit (engine, file);
+            edit->editFileRetriever = [file] { return file; };
+            auto& ts = edit->tempoSequence;
+            auto T = [&] (double b) { return ts.toTime (te::BeatPosition::fromBeats (b)); };
+            auto B = [&] (te::TimePosition t) { return ts.toBeats (t).inBeats(); };
+            edit->ensureNumberOfAudioTracks (1);
+            auto* keys = te::getAudioTracks (*edit)[0];
+            auto* arr = edit->getArrangerTrack();
+            arr->insertNewClip (te::TrackItem::Type::arranger, "Verse", te::TimeRange (T (0), T (32)), nullptr);
+            arr->insertNewClip (te::TrackItem::Type::arranger, "Chorus", te::TimeRange (T (32), T (64)), nullptr);
+            for (int bar = 0; bar < 16; ++bar)
+            {
+                Theory::Chord c; c.root = bar < 8 ? (bar % 2 ? 7 : 0) : (bar % 2 ? 5 : 9);
+                ChordTrack::add (*edit, c, bar * 4.0, 4.0);
+            }
+            auto clip = keys->insertMIDIClip ("keys", te::TimeRange (T (0), T (64)), nullptr);
+            for (int bar = 0; bar < 16; ++bar) clip->getSequence().addNote (bar < 8 ? 60 : 65, te::BeatPosition::fromBeats (bar * 4.0), te::BeatDuration::fromBeats (2.0), 100, 0, nullptr);
+            Markers::add (*edit, 8.0, "Lift");
+            auto& vol = keys->getVolumePlugin()->volParam->getCurve();
+            vol.addPoint (T (4), 0.3f, 0.0f, nullptr);
+            vol.addPoint (T (36), 0.9f, 0.0f, nullptr);
+
+            auto sections = [&]
+            {
+                juce::StringArray out;
+                for (auto* c : arr->getClips()) out.add (c->getName() + "@" + juce::String (B (c->getPosition().getStart()), 0));
+                out.sort (false);
+                return out.joinIntoString (" ");
+            };
+            auto notesAt = [&] (double from, double to, int pitch)
+            {
+                int n = 0;
+                for (auto* c : keys->getClips())
+                    if (auto* mc = dynamic_cast<te::MidiClip*> (c))
+                        for (auto* nt : mc->getSequence().getNotes())
+                        {
+                            const auto at = mc->getStartBeat().inBeats() + nt->getStartBeat().inBeats() - mc->getOffsetInBeats().inBeats();
+                            if (at >= mc->getStartBeat().inBeats() - 1.0e-6 && at < mc->getEndBeat().inBeats() - 1.0e-6
+                                && at >= from - 1.0e-6 && at < to - 1.0e-6 && nt->getNoteNumber() == pitch) ++n;
+                        }
+                return n;
+            };
+            auto chordRoots = [&] (double from, double to)
+            {
+                juce::String r;
+                for (auto& e : ChordTrack::getEvents (*edit)) if (e.start >= from - 1.0e-6 && e.start < to - 1.0e-6) r << e.chord.root << ",";
+                return r;
+            };
+
+            // Copy the verse to the end: Verse, Chorus, Verse (with its chords, notes, marker and volume moves)
+            const auto verse = RangeEdit::copy (*edit, 0.0, 32.0);
+            RangeEdit::insertAt (*edit, verse, RangeEdit::songEnd (*edit));
+            int volPoints = 0;
+            for (int i = 0; i < vol.getNumPoints(); ++i) if (near (te::toBeats (vol.getPointPosition (i), ts).inBeats(), 68.0)) ++volPoints;
+            ok (sections() == "Chorus@32 Verse@0 Verse@64" && chordRoots (64, 96) == chordRoots (0, 32) && notesAt (64, 96, 60) == 8
+                    && Markers::get (*edit).size() == 2 && volPoints == 1,
+                "Verse copied to the end: " + sections() + "; its 8 chords, 8 notes, the marker and the volume move came too");
+
+            // Copy the chorus after the first verse (making room): Verse, Chorus, Chorus, Verse
+            const auto chorus = RangeEdit::copy (*edit, 32.0, 64.0);
+            RangeEdit::insertAt (*edit, chorus, 32.0);
+            ok (sections() == "Chorus@32 Chorus@64 Verse@0 Verse@96" && notesAt (32, 64, 65) == 8 && notesAt (64, 96, 65) == 8 && notesAt (96, 128, 60) == 8,
+                "Chorus pasted after Verse 1, the rest moved later: " + sections());
+
+            // Delete the second chorus (the rest moves back): Verse, Chorus, Verse
+            RangeEdit::remove (*edit, 64.0, 96.0);
+            ok (sections() == "Chorus@32 Verse@0 Verse@64" && notesAt (64, 96, 60) == 8 && chordRoots (64, 96) == chordRoots (0, 32),
+                "bars 17-24 deleted, the last verse moved back to bar 17: " + sections());
+
+            // Empty bars 1-2: no chords or notes there, the rest untouched
+            RangeEdit::clear (*edit, 0.0, 8.0, true);
+            ok (chordRoots (0, 8).isEmpty() && notesAt (0, 8, 60) == 0 && notesAt (8, 32, 60) == 6 && sections() == "Chorus@32 Verse@0 Verse@64",
+                "bars 1-2 emptied: their chords and notes gone, the rest of the verse kept");
+
+            // Paste over: the chorus copied over the last verse replaces it, nothing moves
+            RangeEdit::pasteOver (*edit, chorus, 64.0);
+            ok (notesAt (64, 96, 65) == 8 && notesAt (64, 96, 60) == 0 && chordRoots (64, 96) == chordRoots (32, 64) && sections().contains ("Chorus@64"),
+                "pasting over the last verse replaces it with the chorus");
+
+            // Chords only: the chorus chords into the (now empty) first two bars
+            const auto chords = RangeEdit::copyChords (*edit, 32.0, 40.0);
+            RangeEdit::pasteChords (*edit, chords, 0.0, 8.0);
+            ok (chordRoots (0, 8) == chordRoots (32, 40) && chords.size() == 2, "chords only: 2 chorus chords pasted into bars 1-2");
+
+            // Undo puts it back
+            edit->getUndoManager().beginNewTransaction();
+            const auto before = sections();
+            RangeEdit::insertAt (*edit, verse, 0.0);
+            edit->getUndoManager().beginNewTransaction();
+            edit->getUndoManager().undo();
+            ok (sections() == before, "undo takes a paste away again");
+        }
+
+        void sectionMixTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "levels and band per section (1.29):" << std::endl;
+            auto ok = [] (bool good, const juce::String& what) { std::cout << "  " << what << (good ? "  ok" : "  FAILED") << std::endl; };
+            const auto file = folder.getChildFile ("sectionmix.tracktionedit");
+            file.deleteFile();
+            auto edit = te::createEmptyEdit (engine, file);
+            edit->editFileRetriever = [file] { return file; };
+            auto& ts = edit->tempoSequence;
+            auto T = [&] (double b) { return ts.toTime (te::BeatPosition::fromBeats (b)); };
+            edit->ensureNumberOfAudioTracks (2);
+            auto* strings = te::getAudioTracks (*edit)[0];
+            auto* piano = te::getAudioTracks (*edit)[1];
+            auto* arr = edit->getArrangerTrack();
+            auto verse = arr->insertNewClip (te::TrackItem::Type::arranger, "Verse", te::TimeRange (T (0), T (16)), nullptr);
+            auto chorus = arr->insertNewClip (te::TrackItem::Type::arranger, "Chorus", te::TimeRange (T (16), T (32)), nullptr);
+            auto dbAt = [&] (te::AudioTrack* t, double beat)
+            {
+                auto* st = SectionMix::levelsPlugin (*t);
+                if (st == nullptr) return 0.0;
+                const auto pos = st->volParam->getCurve().getValueAt (T (beat), st->volParam->getCurrentValue());
+                return pos <= 0.0001f ? SectionMix::silentDb : (double) te::volumeFaderPositionToDB (pos);
+            };
+
+            SectionMix::setLevelDb (*verse, *strings, -6.0);
+            SectionMix::setLevelDb (*chorus, *strings, 3.0);
+            auto* stage = SectionMix::levelsPlugin (*strings);
+            const auto plugins = strings->pluginList.getPlugins();
+            const bool beforeFader = stage != nullptr && plugins.indexOf (stage) < plugins.indexOf (strings->getVolumePlugin()) && strings->getVolumePlugin() != stage;
+            ok (beforeFader && std::abs (dbAt (strings, 8.0) + 6.0) < 0.2 && std::abs (dbAt (strings, 24.0) - 3.0) < 0.2 && std::abs (dbAt (strings, 40.0)) < 0.2,
+                "strings: -6 dB in the verse (" + juce::String (dbAt (strings, 8.0), 1) + "), +3 dB in the chorus (" + juce::String (dbAt (strings, 24.0), 1)
+                    + "), normal after; on a stage of their own before the fader");
+            ok (strings->getVolumePlugin()->volParam->getCurve().getNumPoints() == 0 && SectionMix::levelsPlugin (*piano) == nullptr,
+                "the fader has no automation (still free in the Mixer); the piano is untouched");
+
+            SectionMix::setLevelDb (*verse, *piano, -40.0);
+            ok (dbAt (piano, 8.0) <= SectionMix::silentDb + 1.0 && SectionMix::dbText (SectionMix::levelDb (*verse, *piano)) == "silent", "the piano silent in the verse");
+
+            // The section moves later: its levels go with it
+            verse->setStart (T (32), false, true);
+            chorus->setStart (T (16), false, true);
+            SectionMix::rebuildAll (*edit);
+            ok (std::abs (dbAt (strings, 40.0) + 6.0) < 0.2 && std::abs (dbAt (strings, 8.0)) < 0.2, "the verse moved to bar 9: its -6 dB moved with it");
+
+            SectionMix::setLevelDb (*verse, *strings, 0.0);
+            SectionMix::setLevelDb (*chorus, *strings, 0.0);
+            ok (SectionMix::levelsPlugin (*strings) == nullptr && ! SectionMix::hasLevels (*strings), "all back to normal: the stage is taken away");
+
+            // The band per section: Soft, Full, Stops
+            std::vector<ChordTrack::Event> events;
+            for (int i = 0; i < 16; ++i)
+            {
+                ChordTrack::Event e; e.chord.root = (i % 4) * 2; e.start = i * 4.0; e.length = 4.0;
+                events.push_back (e);
+            }
+            Backing::Settings set;
+            set.justMyChords();
+            std::vector<Backing::SectionSpan> spans { { 0, 16, "Verse" }, { 16, 32, "Chorus" }, { 32, 48, "Verse" }, { 48, 64, "Chorus" } };
+            auto meanVel = [] (const std::vector<Backing::Part>& parts, double from, double to, int& count)
+            {
+                double sum = 0; count = 0;
+                for (auto& p : parts) for (auto& n : p.notes) if (n.start >= from && n.start < to) { sum += n.velocity; ++count; }
+                return count > 0 ? sum / count : 0.0;
+            };
+            int nAuto = 0, nSoft = 0, nStop = 0, nFull = 0;
+            const auto autoParts = Backing::arrange (events, spans, Theory::Key { 0, false }, 4.0, set);
+            const auto vAuto = meanVel (autoParts, 16, 32, nAuto);
+            spans[1].band = 1;              // the first chorus: soft
+            spans[2].band = 3;              // the second verse: the band rests
+            spans[3].band = 2;              // the last chorus: full
+            const auto parts = Backing::arrange (events, spans, Theory::Key { 0, false }, 4.0, set);
+            const auto vSoft = meanVel (parts, 16, 32, nSoft);
+            meanVel (parts, 32, 48, nStop);
+            int nVerseAuto = 0, nVerseFull = 0;
+            meanVel (autoParts, 0, 16, nVerseAuto);
+            spans[0].band = 2;
+            const auto fullVerse = Backing::arrange (events, spans, Theory::Key { 0, false }, 4.0, set);
+            meanVel (fullVerse, 0, 16, nVerseFull);
+            juce::ignoreUnused (nFull);
+            ok (vSoft < vAuto - 5.0 && nStop == 0 && nVerseFull >= nVerseAuto,
+                "band: soft chorus (velocity " + juce::String (vAuto, 0) + " -> " + juce::String (vSoft, 0) + "), the band rests in verse 2 (" + juce::String (nStop)
+                    + " notes), a full verse plays like a chorus (" + juce::String (nVerseAuto) + " -> " + juce::String (nVerseFull) + " notes)");
+        }
+
+        void trackToolTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "track tools (1.30):" << std::endl;
+            auto ok = [] (bool good, const juce::String& what) { std::cout << "  " << what << (good ? "  ok" : "  FAILED") << std::endl; };
+            const auto file = folder.getChildFile ("tracktools.tracktionedit");
+            file.deleteFile();
+            auto edit = te::createEmptyEdit (engine, file);
+            edit->editFileRetriever = [file] { return file; };
+            edit->ensureNumberOfAudioTracks (3);
+            auto tracks = te::getAudioTracks (*edit);
+            auto* organ = tracks[0];
+            auto* keys = tracks[1];
+            auto* voice = tracks[2];
+            organ->setName ("Organ");
+            keys->setName ("Keys");
+            voice->setName ("Lead Vocal");
+            organ->pluginList.insertPlugin (edit->getPluginCache().createNewPlugin (OrganPlugin::xmlTypeName, {}), 0, nullptr);
+            organ->pluginList.insertPlugin (edit->getPluginCache().createNewPlugin (te::ReverbPlugin::xmlTypeName, {}), 1, nullptr);
+            keys->pluginList.insertPlugin (edit->getPluginCache().createNewPlugin (RhodesPlugin::xmlTypeName, {}), 0, nullptr);
+            auto& ts = edit->tempoSequence;
+            organ->insertMIDIClip ("organ part", te::TimeRange (ts.toTime (te::BeatPosition()), ts.toTime (te::BeatPosition::fromBeats (8.0))), nullptr);
+            keys->insertMIDIClip ("keys part", te::TimeRange (ts.toTime (te::BeatPosition()), ts.toTime (te::BeatPosition::fromBeats (8.0))), nullptr);
+            organ->getVolumePlugin()->setVolumeDb (-5.0f);
+            auto countType = [] (te::AudioTrack& t, auto* typeTag)
+            {
+                using T = std::remove_pointer_t<decltype (typeTag)>;
+                int n = 0;
+                for (auto* p : t.pluginList.getPlugins()) if (dynamic_cast<T*> (p) != nullptr) ++n;
+                return n;
+            };
+
+            auto* full = TrackTools::duplicate (*edit, *organ, true);
+            const auto after = te::getAudioTracks (*edit);
+            ok (full != nullptr && after.indexOf (full) == 1 && full->getName() == "Organ (copy)" && full->getClips().size() == 1
+                    && countType (*full, (OrganPlugin*) nullptr) == 1 && countType (*full, (te::ReverbPlugin*) nullptr) == 1
+                    && std::abs (full->getVolumePlugin()->getVolumeDb() + 5.0f) < 0.1f,
+                "duplicate: \"Organ (copy)\" just below, with its part, the organ, the reverb and its -5 dB fader");
+            auto* empty = TrackTools::duplicate (*edit, *organ, false);
+            ok (empty != nullptr && empty->getClips().isEmpty() && countType (*empty, (OrganPlugin*) nullptr) == 1 && empty->getName() == "Organ (copy) 2",
+                "duplicate empty: same sound and effects, no notes (\"" + (empty != nullptr ? empty->getName() : juce::String()) + "\")");
+
+            const auto sound = TrackTools::copySound (*organ);
+            const auto r1 = TrackTools::pasteSound (*keys, sound);
+            ok (countType (*keys, (OrganPlugin*) nullptr) == 1 && countType (*keys, (RhodesPlugin*) nullptr) == 0 && countType (*keys, (te::ReverbPlugin*) nullptr) == 1
+                    && keys->getClips().size() == 1 && StudioEngine::getInstrumentId (*keys) == "organ",
+                "paste onto Keys: it plays the organ with the reverb, its own part kept (" + r1 + ")");
+            const auto r2 = TrackTools::pasteSound (*voice, sound);
+            ok (countType (*voice, (OrganPlugin*) nullptr) == 0 && countType (*voice, (te::ReverbPlugin*) nullptr) == 1 && ! StudioEngine::isInstrumentTrack (*voice),
+                "paste onto a voice track: the reverb only (" + r2 + ")");
+            edit->getUndoManager().beginNewTransaction();
+            const auto n = te::getAudioTracks (*edit).size();
+            TrackTools::duplicate (*edit, *keys, true);
+            edit->getUndoManager().beginNewTransaction();
+            edit->getUndoManager().undo();
+            ok (te::getAudioTracks (*edit).size() == n, "undo takes a duplicated track away");
+        }
+
+        void playFeelTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "played parts flow (1.31):" << std::endl;
+            auto ok = [] (bool good, const juce::String& what) { std::cout << "  " << what << (good ? "  ok" : "  FAILED") << std::endl; };
+            const auto file = folder.getChildFile ("playfeel.tracktionedit");
+            file.deleteFile();
+            auto edit = te::createEmptyEdit (engine, file);
+            edit->editFileRetriever = [file] { return file; };
+            edit->tempoSequence.getTempos()[0]->setBpm (65.0);
+            edit->ensureNumberOfAudioTracks (2);
+            auto* piano = te::getAudioTracks (*edit)[0];
+            piano->setName ("Grand Piano");
+            piano->pluginList.insertPlugin (edit->getPluginCache().createNewPlugin (RhodesPlugin::xmlTypeName, {}), 0, nullptr);
+            auto& ts = edit->tempoSequence;
+            auto clip = piano->insertMIDIClip ("played", te::TimeRange (ts.toTime (te::BeatPosition()), ts.toTime (te::BeatPosition::fromBeats (16.0))), nullptr);
+            auto& seq = clip->getSequence();
+            // "Here I Am to Worship" style: C, G, Am, F, a bar each, played by hand: a little early or late, lifted before the next chord
+            const int chords[4][4] = { { 48, 60, 64, 67 }, { 43, 59, 62, 67 }, { 45, 57, 60, 64 }, { 41, 57, 60, 65 } };
+            juce::Random rng (7);
+            for (int bar = 0; bar < 4; ++bar)
+                for (int k = 0; k < 4; ++k)
+                {
+                    const auto start = bar * 4.0 + (rng.nextFloat() - 0.5f) * 0.06;
+                    seq.addNote (chords[bar][k], te::BeatPosition::fromBeats (juce::jmax (0.0, start)), te::BeatDuration::fromBeats (3.55 + rng.nextFloat() * 0.1), 80, 0, nullptr);
+                }
+            ok (PlayFeel::looksPlayed (*clip) && PlayFeel::isKeyboardSound (*piano) && ! PlayFeel::hasSustainPedal (*clip),
+                "a played piano part is recognised (uneven timing, no pedal)");
+
+            // A note "stops early" when it ends before the next chord's first note starts
+            const auto gaps = [&]
+            {
+                std::vector<double> starts;
+                for (auto* n : seq.getNotes()) starts.push_back (n->getStartBeat().inBeats());
+                std::sort (starts.begin(), starts.end());
+                int g = 0;
+                for (auto* n : seq.getNotes())
+                {
+                    const auto st = n->getStartBeat().inBeats(), e = st + n->getLengthBeats().inBeats();
+                    double next = -1.0;
+                    for (auto x : starts) if (x > st + 0.08) { next = x; break; }
+                    if (next > 0.0 && e < next - 0.001) ++g;
+                }
+                return g;
+            };
+            const auto before = gaps();
+            const auto connected = PlayFeel::connectNotes (*clip);
+            ok (before == 12 && connected == 12 && gaps() == 0, "connect: the 12 notes that stopped early now last to the next chord (" + juce::String (connected) + ")");
+
+            const auto r = PlayFeel::addSustainPedal (*clip);
+            std::vector<std::pair<double, int>> pedal;
+            for (auto* e : seq.getControllerEvents()) if (e->getType() == 64) pedal.push_back ({ e->getBeatPosition().inBeats(), e->getControllerValue() >> 7 });
+            std::sort (pedal.begin(), pedal.end());
+            bool changesAtBars = r.changes == 3;
+            for (int bar = 1; bar < 4; ++bar)
+            {
+                bool up = false, down = false;
+                for (auto& [b, v] : pedal)
+                {
+                    if (v == 0 && b > bar * 4.0 - 0.1 && b <= bar * 4.0 + 0.04) up = true;
+                    if (v == 127 && b > bar * 4.0 && b < bar * 4.0 + 0.2) down = true;
+                }
+                changesAtBars = changesAtBars && up && down;
+            }
+            const auto clipEnd = clip->getEndBeat().inBeats();
+            ok (changesAtBars && ! pedal.empty() && pedal.back().second == 0 && pedal.back().first > 16.0 && clipEnd > pedal.back().first,
+                "pedal: up and down again at each of the 3 chord changes, held after the last chord, the clip lengthened so it rings out (to beat "
+                    + juce::String (clipEnd, 1) + ")");
+
+            // The chords found from the playing go on the Chord Track
+            const auto found = ChordDetect::detect (*clip, 4.0);
+            Theory::Key c; c.tonic = 0;
+            const auto written = ChordDetect::writeToChordTrack (*edit, found, c);
+            juce::StringArray names;
+            for (auto& e : ChordTrack::getEvents (*edit)) names.add (Theory::label (e.chord, c, Theory::Display::names));
+            ok (written >= 4 && names.joinIntoString (" ").startsWith ("C G Am F"), "chords found from the played part: " + names.joinIntoString (" "));
+
+            // Short chords held only by the pedal, with a run of passing notes on top: still C G Am F
+            {
+                auto* t2 = te::getAudioTracks (*edit)[1];
+                auto c2 = t2->insertMIDIClip ("runs", te::TimeRange (ts.toTime (te::BeatPosition::fromBeats (32.0)), ts.toTime (te::BeatPosition::fromBeats (48.0))), nullptr);
+                auto& q = c2->getSequence();
+                const int run[4][6] = { { 74, 77, 76, 74, 72, 71 }, { 69, 72, 71, 69, 67, 65 }, { 71, 74, 72, 71, 69, 67 }, { 67, 70, 69, 67, 65, 64 } };
+                for (int bar = 0; bar < 4; ++bar)
+                {
+                    for (int k = 0; k < 4; ++k) q.addNote (chords[bar][k], te::BeatPosition::fromBeats (bar * 4.0), te::BeatDuration::fromBeats (0.9), 85, 0, nullptr);
+                    for (int k = 0; k < 6; ++k) q.addNote (run[bar][k], te::BeatPosition::fromBeats (bar * 4.0 + 1.0 + k * 0.5), te::BeatDuration::fromBeats (0.4), 70, 0, nullptr);
+                }
+                PlayFeel::addSustainPedal (*c2);
+                const auto res = ChordDetect::detect (*c2, 4.0);
+                juce::StringArray got;
+                for (auto& d : res.chords) got.add (ChordDetect::chordName (d, c));
+                ok (got.joinIntoString (" ").startsWith ("C G Am F"), "short chords with runs of passing notes on top, held by the pedal: " + got.joinIntoString (" "));
+                c2->removeFromParent();
+            }
+
+            // The band plays around you: your piano part keeps the band's piano out
+            Backing::Settings set;
+            set.style = 0;
+            const auto report = Backing::apply (*edit, c, 4.0, set);
+            int bandOnPiano = 0;
+            for (auto* cl : piano->getClips()) if (Backing::isBandClip (*cl)) ++bandOnPiano;
+            ok (bandOnPiano == 0 && report.contains ("Left to you"), "the band leaves the piano to you: " + report.fromFirstOccurrenceOf ("Left to you", true, false).upToFirstOccurrenceOf (".", true, false));
+            auto other = Backing::findTrackFor (*edit, Backing::bass);
+            ok (other != nullptr && ! other->getClips().isEmpty(), "and still plays the rest (bass on " + (other != nullptr ? other->getName() : juce::String ("?")) + ")");
+
+            edit->getUndoManager().beginNewTransaction();
+            PlayFeel::removeSustainPedal (*clip);
+            ok (! PlayFeel::hasSustainPedal (*clip), "the pedal can be taken out again");
+        }
+
+        //======================================================================
+        //  1.32: the vocal sound - vocal EQ, two-stage vocal compressor,
+        //  the de-esser telling an S from a bright vowel, the new chains
+        //======================================================================
+        void vocalSoundTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "vocal sound (1.32):" << std::endl;
+            const double sr = 44100.0;
+
+            auto writeMono = [&] (const juce::File& f, double seconds, std::function<float (double)> gen)
+            {
+                const int len = (int) (seconds * sr);
+                juce::AudioBuffer<float> b (1, len);
+                for (int i = 0; i < len; ++i) b.setSample (0, i, gen (i / sr));
+                f.deleteFile();
+                std::unique_ptr<juce::AudioFormatWriter> w (WavFiles::writer (f, sr, 1, 24).release());
+                w->writeFromAudioSampleBuffer (b, 0, len);
+            };
+            // Render one file through effects set up by "setup"; returns the rendered buffer
+            auto renderWith = [&] (const juce::File& src, double seconds, const juce::String& name,
+                                   std::function<void (te::AudioTrack&)> setup, std::function<void()> afterRender = {}) -> juce::AudioBuffer<float>
+            {
+                auto editFile = folder.getChildFile (name + ".tracktionedit");
+                editFile.deleteFile();
+                auto edit = te::createEmptyEdit (engine, editFile);
+                edit->editFileRetriever = [editFile] { return editFile; };
+                te::EditFileOperations (*edit).save (true, true, false);
+                edit->ensureNumberOfAudioTracks (1);
+                auto* track = te::getAudioTracks (*edit)[0];
+                track->insertWaveClip ("voice", src, { { te::TimePosition(), te::TimePosition::fromSeconds (seconds) }, {} }, false);
+                if (setup) setup (*track);
+                const auto out = folder.getChildFile (name + ".wav");
+                te::Renderer::Parameters p (*edit);
+                p.time = { te::TimePosition(), te::TimePosition::fromSeconds (seconds) };
+                p.audioFormat = engine.getAudioFileFormatManager().getWavFormat();
+                p.bitDepth = 24;
+                p.canRenderInMono = false;
+                p.destFile = out;
+                out.deleteFile();
+                bool finished = false;
+                auto handle = te::EditRenderer::render (p, [&finished] (tl::expected<juce::File, std::string>) { finished = true; });
+                for (int i = 0; i < 3000 && ! finished; ++i)
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+                if (afterRender) afterRender();               // while the song (and its effects) still exist
+                double outSr = sr;
+                auto result = readWav (out, outSr);
+                if (result.getNumSamples() < (int) (seconds * sr) - 10)
+                    result.setSize (1, (int) (seconds * sr), false, true);     // nothing rendered: silence, so the checks report it
+                return result;
+            };
+            auto addEffect = [] (te::AudioTrack& t, const char* type, const char* preset) -> te::Plugin*
+            {
+                auto p = Mixing::createBuiltIn (t.edit, type);
+                if (p == nullptr) return nullptr;
+                t.pluginList.insertPlugin (p, 0, nullptr);
+                if (preset != nullptr) Mixing::applyPreset (*p, preset);
+                return p.get();
+            };
+            const auto twoPi = 2.0 * juce::MathConstants<double>::pi;
+            auto vowel = [twoPi] (double t, double f0, int harmonics, double gain)
+            {
+                double v = 0.0;
+                for (int h = 1; h <= harmonics; ++h) v += std::sin (twoPi * f0 * h * t) / h;
+                return (float) (gain * v);
+            };
+
+            // 1. The vocal EQ's curve: rumble gone, mud a little lower, words and air up, the middle untouched
+            {
+                auto probeEdit = te::createEmptyEdit (engine, folder.getChildFile ("veq_probe.tracktionedit"));
+                auto p = Mixing::createBuiltIn (*probeEdit, VocalEqPlugin::xmlTypeName);
+                auto* eq = dynamic_cast<VocalEqPlugin*> (p.get());
+                const bool have = eq != nullptr;
+                const auto r40 = have ? eq->responseDb (40.0) : 0.0f, r300 = have ? eq->responseDb (300.0) : 0.0f, r1k = have ? eq->responseDb (1000.0) : 9.0f,
+                           r35 = have ? eq->responseDb (3500.0) : 0.0f, r15 = have ? eq->responseDb (15000.0) : 0.0f;
+                const bool ok = have && r40 < -20.0f && r300 < -1.0f && r300 > -3.0f && std::abs (r1k) < 1.0f && r35 > 1.0f && r15 > 1.0f;
+                std::cout << "  vocal EQ curve: 40 Hz " << juce::String (r40, 1) << ", 300 Hz " << juce::String (r300, 1) << ", 1 kHz " << juce::String (r1k, 1)
+                          << ", 3.5 kHz " << juce::String (r35, 1) << ", 15 kHz " << juce::String (r15, 1) << " dB" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 2. The vocal EQ on a recording: a 40 Hz rumble under a 1 kHz note
+            {
+                const auto src = folder.getChildFile ("veq_src.wav");
+                writeMono (src, 2.0, [twoPi] (double t) { return (float) (0.3 * std::sin (twoPi * 40.0 * t) + 0.2 * std::sin (twoPi * 1000.0 * t)); });
+                const auto dry = renderWith (src, 2.0, "veq_off", {});
+                const auto wet = renderWith (src, 2.0, "veq_on", [&] (te::AudioTrack& t) { addEffect (t, VocalEqPlugin::xmlTypeName, "Lead vocal: clear"); });
+                const auto rumble = toneDb (wet, sr, 40.0, 0.5, 1.5) - toneDb (dry, sr, 40.0, 0.5, 1.5);
+                const auto note = toneDb (wet, sr, 1000.0, 0.5, 1.5) - toneDb (dry, sr, 1000.0, 0.5, 1.5);
+                const bool ok = rumble < -20.0 && std::abs (note) < 1.0;
+                std::cout << "  vocal EQ on a recording: rumble " << juce::String (rumble, 1) << " dB, the note " << juce::String (note, 2) << " dB"
+                          << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 3. The two stages' settings
+            {
+                const auto st = VocalCompPlugin::peakStage (4.0f);
+                const auto g0 = VocalCompPlugin::gainComputerDb (0.0f, st), gQuiet = VocalCompPlugin::gainComputerDb (-30.0f, st);
+                const auto sm = VocalCompPlugin::smoothStage (10.0f);
+                const bool ok = std::abs (g0 - (1.0f / 8.0f - 1.0f) * 9.8f) < 0.05f && gQuiet == 0.0f && std::abs (sm.thresholdDb + 32.0f) < 0.01f && std::abs (sm.ratio - 4.0f) < 0.01f;
+                std::cout << "  compressor stages: a 0 dB peak turned down " << juce::String (-g0, 1) << " dB at peak control 4, a quiet word untouched"
+                          << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 4. Soft and strong lines come closer; the soft line is not made quieter; a shout is caught
+            const auto lines = folder.getChildFile ("vcomp_src.wav");
+            writeMono (lines, 6.0, [&] (double t)
+            {
+                const double level = (t >= 2.0 && t < 4.0) ? 0.45 : 0.04;           // soft, strong, soft
+                const double shout = (t >= 1.0 && t < 1.06) ? 0.8 : 0.0;
+                return vowel (t, 220.0, 8, level) + (float) (shout * std::sin (twoPi * 330.0 * t));
+            });
+            {
+                VocalCompPlugin* comp = nullptr;
+                float caught = 0.0f;
+                const auto dry = renderWith (lines, 6.0, "vcomp_off", {});
+                const auto wet = renderWith (lines, 6.0, "vcomp_on", [&] (te::AudioTrack& t)
+                                             { comp = dynamic_cast<VocalCompPlugin*> (addEffect (t, VocalCompPlugin::xmlTypeName, "Radio gospel (strong and up front)")); },
+                                             [&] { if (comp != nullptr) caught = comp->getMaxPeakReductionDb(); });
+                const auto gapDry = rmsDb (dry, 0, sr, 2.5, 3.8) - rmsDb (dry, 0, sr, 1.5, 1.95);
+                const auto gapWet = rmsDb (wet, 0, sr, 2.5, 3.8) - rmsDb (wet, 0, sr, 1.5, 1.95);
+                const auto softChange = rmsDb (wet, 0, sr, 1.5, 1.8) - rmsDb (dry, 0, sr, 1.5, 1.8);
+                const bool ok = gapDry - gapWet >= 6.0 && softChange > -1.0;
+                std::cout << "  soft and strong lines: " << juce::String (gapDry, 1) << " dB apart, now " << juce::String (gapWet, 1)
+                          << " dB; the soft line " << juce::String (softChange, 1) << " dB" << (ok ? "  ok" : "  FAILED") << std::endl;
+                const auto shoutPeak = juce::Decibels::gainToDecibels (wet.getMagnitude (0, (int) (1.0 * sr), (int) (0.06 * sr)));
+                std::cout << "  a sudden shout caught by the fast stage: " << juce::String (caught, 1) << " dB at most, peak "
+                          << juce::String (shoutPeak, 1) << " dB" << (caught >= 3.0f && shoutPeak < 0.0f ? "  ok" : "  FAILED") << std::endl;
+                // The slow stage lets go: the soft line after the strong one is back to its level within 1.5 s
+                const auto backAfter = rmsDb (wet, 0, sr, 5.3, 5.9) - rmsDb (wet, 0, sr, 0.3, 0.9);
+                std::cout << "  after the strong line the soft one comes back: " << juce::String (backAfter, 1) << " dB from where it was"
+                          << (std::abs (backAfter) < 1.5 ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 5. Warmth: gentle harmonics added, the note itself the same level
+            {
+                const auto src = folder.getChildFile ("warm_src.wav");
+                writeMono (src, 2.0, [twoPi] (double t) { return (float) (0.5 * std::sin (twoPi * 220.0 * t)); });
+                auto setWarmth = [&] (float w) { return [&, w] (te::AudioTrack& t)
+                {
+                    if (auto* c = dynamic_cast<VocalCompPlugin*> (addEffect (t, VocalCompPlugin::xmlTypeName, nullptr)))
+                    {
+                        c->peaks.setParameter (0.0f, juce::dontSendNotification);
+                        c->smoothing.setParameter (0.0f, juce::dontSendNotification);
+                        c->warmth.setParameter (w, juce::dontSendNotification);
+                    }
+                }; };
+                const auto clean = renderWith (src, 2.0, "warm_off", setWarmth (0.0f));
+                const auto warm  = renderWith (src, 2.0, "warm_on", setWarmth (10.0f));
+                const auto h2Clean = toneDb (clean, sr, 440.0, 0.5, 1.5) - toneDb (clean, sr, 220.0, 0.5, 1.5);
+                const auto h2Warm  = toneDb (warm, sr, 440.0, 0.5, 1.5) - toneDb (warm, sr, 220.0, 0.5, 1.5);
+                const auto h3Warm  = toneDb (warm, sr, 660.0, 0.5, 1.5) - toneDb (warm, sr, 220.0, 0.5, 1.5);
+                const auto fund = toneDb (warm, sr, 220.0, 0.5, 1.5) - toneDb (clean, sr, 220.0, 0.5, 1.5);
+                const bool ok = h2Clean < -70.0 && h2Warm > -45.0 && h2Warm < -15.0 && h3Warm < -15.0 && std::abs (fund) < 1.5;
+                std::cout << "  warmth: 2nd harmonic " << juce::String (h2Clean, 0) << " -> " << juce::String (h2Warm, 1) << " dB, 3rd "
+                          << juce::String (h3Warm, 1) << " dB, the note " << juce::String (fund, 2) << " dB" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 6. The de-esser leaves a bright sung vowel bright, and still softens a real S
+            {
+                const auto src = folder.getChildFile ("bright_src.wav");
+                juce::Random rnd (11);
+                juce::IIRFilter hp1, hp2;
+                hp1.setCoefficients (juce::IIRCoefficients::makeHighPass (sr, 5500.0));
+                hp2.setCoefficients (juce::IIRCoefficients::makeHighPass (sr, 5500.0));
+                writeMono (src, 3.0, [&] (double t)
+                {
+                    // A loud, bright "ee" (harmonics up to 13 kHz) for 2 s, then an S on its own
+                    if (t < 2.0) return vowel (t, 330.0, 40, 0.18);
+                    const auto hiss = hp2.processSingleSampleRaw (hp1.processSingleSampleRaw (rnd.nextFloat() * 2.0f - 1.0f));
+                    return (t >= 2.2 && t < 2.5) ? 0.5f * hiss : 0.0f;
+                });
+                const auto dryFile = folder.getChildFile ("bright_off.wav"), wetFile = folder.getChildFile ("bright_on.wav");
+                renderWith (src, 3.0, "bright_off", {});
+                renderWith (src, 3.0, "bright_on", [&] (te::AudioTrack& t) { addEffect (t, DeEsserPlugin::xmlTypeName, "Lead vocal: bright (more control)"); });
+                const auto topChange = bandDb (wetFile, 0.5, 1.8, 6000.0, 16000.0) - bandDb (dryFile, 0.5, 1.8, 6000.0, 16000.0);
+                const auto sChange = bandDb (wetFile, 2.25, 2.45, 6000.0, 16000.0) - bandDb (dryFile, 2.25, 2.45, 6000.0, 16000.0);
+                const bool ok = topChange > -1.0 && sChange <= -5.0;
+                std::cout << "  de-esser: the bright vowel's top " << juce::String (topChange, 2) << " dB (want about 0), the S "
+                          << juce::String (sChange, 1) << " dB" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 7. The chains are built from the new tools; every chain's presets exist
+            {
+                auto editFile = folder.getChildFile ("vchain.tracktionedit");
+                editFile.deleteFile();
+                auto edit = te::createEmptyEdit (engine, editFile);
+                edit->ensureNumberOfAudioTracks (1);
+                auto* track = te::getAudioTracks (*edit)[0];
+                Mixing::applyVocalChain (*track, 0);
+                juce::StringArray names;
+                for (auto* q : track->pluginList.getPlugins())
+                    if (! Mixing::isMixerPlugin (*q)) names.add (q->getName());
+                int missing = 0;
+                for (auto& c : Mixing::vocalChains())
+                {
+                    if (! Mixing::presetNames (VocalEqPlugin::xmlTypeName).contains (c.eq)) ++missing;
+                    if (! Mixing::presetNames (VocalCompPlugin::xmlTypeName).contains (c.compressor)) ++missing;
+                    if (! Mixing::presetNames (DeEsserPlugin::xmlTypeName).contains (c.deEsser)) ++missing;
+                    if (! Mixing::presetNames (VocalRiderPlugin::xmlTypeName).contains (c.rider)) ++missing;
+                }
+                const bool ok = names.joinIntoString (", ") == "Vocal EQ, De-esser, Vocal level rider, Vocal compressor" && missing == 0 && Mixing::vocalChains().size() == 8;
+                std::cout << "  vocal chain: " << names.joinIntoString (", ") << "; " << (int) Mixing::vocalChains().size() << " chains, "
+                          << missing << " missing starting points" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 8. The whole chain on the soft/strong lines: nothing clips, the lines are closer
+            {
+                const auto dry = renderWith (lines, 6.0, "vchain_off", {});
+                const auto wet = renderWith (lines, 6.0, "vchain_on", [&] (te::AudioTrack& t) { Mixing::applyVocalChain (t, 1); });
+                const auto gapDry = rmsDb (dry, 0, sr, 2.5, 3.8) - rmsDb (dry, 0, sr, 1.5, 1.95);
+                const auto gapWet = rmsDb (wet, 0, sr, 2.5, 3.8) - rmsDb (wet, 0, sr, 1.5, 1.95);
+                const auto peak = juce::Decibels::gainToDecibels (wet.getMagnitude (0, 0, wet.getNumSamples()));
+                const bool ok = peak < 0.0f && gapDry - gapWet >= 6.0;
+                std::cout << "  \"Lead vocal: bright and modern\" on a singer: lines " << juce::String (gapDry, 1) << " -> " << juce::String (gapWet, 1)
+                          << " dB apart, loudest " << juce::String (peak, 1) << " dB" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+        }
+
+        //======================================================================
+        //  1.33: Overdub - layers added on top of each other round the loop
+        //======================================================================
+        void overdubTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "overdub (1.33):" << std::endl;
+            auto editFile = folder.getChildFile ("overdub.tracktionedit");
+            editFile.deleteFile();
+            auto edit = te::createEmptyEdit (engine, editFile);
+            edit->editFileRetriever = [editFile] { return editFile; };
+            edit->ensureNumberOfAudioTracks (3);
+            auto* drums = te::getAudioTracks (*edit)[0];
+            auto* keys = te::getAudioTracks (*edit)[1];
+            auto* organ = te::getAudioTracks (*edit)[2];
+            edit->tempoSequence.getTempos()[0]->setBpm (120.0);             // a beat is half a second
+            auto& transport = edit->getTransport();
+            auto secAt = [&] (double beat) { return edit->tempoSequence.toTime (te::BeatPosition::fromBeats (beat)).inSeconds(); };
+            transport.setLoopRange ({ te::TimePosition(), te::TimePosition::fromSeconds (secAt (8.0)) });   // two bars
+
+            auto notesIn = [] (te::MidiClip* c)
+            {
+                std::vector<std::pair<int, double>> v;
+                if (c != nullptr)
+                    for (auto* n : c->getSequence().getNotes())
+                        v.push_back ({ n->getNoteNumber(), n->getStartBeat().inBeats() });
+                std::sort (v.begin(), v.end(), [] (auto& a, auto& b) { return a.second < b.second || (a.second == b.second && a.first < b.first); });
+                return v;
+            };
+            auto clipsOn = [] (te::AudioTrack* t) { int n = 0; for (auto* c : t->getClips()) if (dynamic_cast<te::MidiClip*> (c)) ++n; return n; };
+
+            Overdub od;
+            const bool started = od.start (*edit, *drums, {}, Overdub::asPlayed);
+            auto* clip = od.getClip();
+            const bool ok1 = started && clip != nullptr && std::abs (clip->getEditTimeRange().getEnd().inSeconds() - 4.0) < 0.001
+                             && clip->getEditTimeRange().getStart().inSeconds() < 0.001;
+            std::cout << "  start on an empty drum track: a clip over the loop (0 to "
+                      << (clip != nullptr ? juce::String (clip->getEditTimeRange().getEnd().inSeconds(), 2) : juce::String ("-")) << " s)"
+                      << (ok1 ? "  ok" : "  FAILED") << std::endl;
+
+            // Layer 1: kick on every 2 beats
+            for (double b : { 0.0, 2.0, 4.0, 6.0 })
+                od.notePlayed (36, 100, secAt (b), secAt (b) + 0.1);
+            const auto afterKick = notesIn (clip).size();
+            // Layer 2 (the loop went round): snare on 1 and 3, played in the second time round
+            od.nextPass();
+            for (double b : { 1.0, 3.0, 5.0, 7.0 })
+                od.notePlayed (38, 90, 4.0 + secAt (b), 4.0 + secAt (b) + 0.1);
+            const auto v = notesIn (clip);
+            int snares = 0;
+            for (auto& [n, b] : v) if (n == 38 && (std::abs (b - 1.0) < 0.01 || std::abs (b - 3.0) < 0.01 || std::abs (b - 5.0) < 0.01 || std::abs (b - 7.0) < 0.01)) ++snares;
+            const bool ok2 = afterKick == 4 && v.size() == 8 && snares == 4 && od.getPass() == 2;
+            std::cout << "  layer 1 kick (" << (int) afterKick << " notes), layer 2 snare played the next time round lands in the same bars: "
+                      << (int) v.size() << " notes, " << snares << " snares on 2 and 4" << (ok2 ? "  ok" : "  FAILED") << std::endl;
+
+            // Layer 3: hi-hat, then Undo takes back only that layer
+            od.nextPass();
+            for (int i = 0; i < 8; ++i)
+                od.notePlayed (42, 70, 8.0 + secAt (i), 8.0 + secAt (i) + 0.05);
+            const auto withHats = notesIn (clip).size();
+            edit->getUndoManager().undo();
+            const auto afterUndo = notesIn (clip).size();
+            const bool ok3 = withHats == 16 && afterUndo == 8;
+            std::cout << "  layer 3 hi-hats (" << (int) withHats << " notes), then Undo: " << (int) afterUndo << " (kick and snare stay)"
+                      << (ok3 ? "  ok" : "  FAILED") << std::endl;
+
+            // A note held over the end of the loop ends with the loop; one let go after the loop went round too
+            od.nextPass();
+            od.notePlayed (49, 100, secAt (7.5), secAt (8.0) + 0.3);
+            double crashLen = -1.0;
+            for (auto* n : clip->getSequence().getNotes()) if (n->getNoteNumber() == 49) crashLen = n->getLengthBeats().inBeats();
+            std::cout << "  a cymbal held past the end of the loop: " << juce::String (crashLen, 2) << " beats (ends with the loop at 0.5)"
+                      << (std::abs (crashLen - 0.5) < 0.01 ? "  ok" : "  FAILED") << std::endl;
+            od.stop();
+
+            // Line up to 1/16: a slightly late note moves onto the grid; one a hair before the loop counts as beat 1;
+            // a note played in the count-in, well before the loop, is not kept
+            transport.setLoopRange ({ te::TimePosition::fromSeconds (secAt (4.0)), te::TimePosition::fromSeconds (secAt (12.0)) });
+            Overdub od2;
+            od2.start (*edit, *keys, {}, Overdub::sixteenths);
+            od2.notePlayed (60, 100, secAt (5.0) + 0.03, secAt (6.0));      // 0.06 beat late
+            od2.notePlayed (64, 100, secAt (4.0) - 0.03, secAt (5.0));      // a hair early
+            od2.notePlayed (67, 100, secAt (2.0), secAt (3.0));             // count-in
+            const auto lined = notesIn (od2.getClip());
+            const bool ok5 = lined.size() == 2 && lined[0].first == 64 && lined[1].first == 60
+                             && std::abs (lined[1].second - lined[0].second - 1.0) < 0.001;
+            std::cout << "  lined up to 1/16, the early note on beat 1, the count-in note left out: "
+                      << (int) lined.size() << " notes" << (ok5 ? "  ok" : "  FAILED") << std::endl;
+            od2.stop();
+
+            // An existing clip shorter than the loop is stretched over it; its notes stay, new notes go in
+            transport.setLoopRange ({ te::TimePosition(), te::TimePosition::fromSeconds (secAt (8.0)) });
+            auto existing = organ->insertMIDIClip ("My riff", te::TimeRange (te::TimePosition(), te::TimePosition::fromSeconds (secAt (4.0))), nullptr);
+            existing->getSequence().addNote (48, te::BeatPosition::fromBeats (1.0), te::BeatDuration::fromBeats (1.0), 100, 0, nullptr);
+            const auto before = clipsOn (organ);
+            Overdub od3;
+            od3.start (*edit, *organ, {}, Overdub::asPlayed);
+            od3.notePlayed (55, 100, secAt (6.0), secAt (6.5));
+            const auto riff = notesIn (existing.get());
+            const bool ok6 = od3.getClip() == existing.get() && clipsOn (organ) == before
+                             && std::abs (existing->getEditTimeRange().getEnd().inSeconds() - 4.0) < 0.001
+                             && riff.size() == 2 && riff[0].first == 48 && std::abs (riff[0].second - 1.0) < 0.001 && riff[1].first == 55;
+            std::cout << "  your own clip under the loop is used and stretched to the loop end ("
+                      << juce::String (existing->getEditTimeRange().getEnd().inSeconds(), 2) << " s); your note stays, the new one is added"
+                      << (ok6 ? "  ok" : "  FAILED") << std::endl;
+            od3.stop();
+            std::cout << "  stopped: not layering any more" << (! od3.isActive() && od3.getClip() == nullptr ? "  ok" : "  FAILED") << std::endl;
+        }
+
+        //======================================================================
+        //  1.34: the pitch editor - the whole recording studied, notes moved,
+        //  corrected to the key, straightened; untouched notes stay as sung
+        //======================================================================
+        void pitchEditTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "pitch editor (1.34):" << std::endl;
+            const double sr = 44100.0;
+            const int len = (int) (5.0 * sr);
+            // A sung voice: harmonics shaped like a vowel, with vibrato on the first two notes
+            struct Sung { double from, to; double midi; double vibrato; };
+            const Sung sung[] = { { 1.0, 2.0, 56.7, 0.25 }, { 2.3, 3.3, 60.0, 0.25 }, { 3.6, 4.4, 63.2, 0.0 } };
+            juce::AudioBuffer<float> voice (1, len);
+            voice.clear();
+            {
+                double phase = 0.0;
+                for (int i = 0; i < len; ++i)
+                {
+                    const double t = i / sr;
+                    for (auto& n : sung)
+                        if (t >= n.from && t < n.to)
+                        {
+                            const double env = juce::jlimit (0.0, 1.0, juce::jmin (t - n.from, n.to - t) / 0.03);
+                            const double midi = n.midi + n.vibrato * std::sin (2.0 * juce::MathConstants<double>::pi * 5.5 * (t - n.from));
+                            const double f0 = 440.0 * std::pow (2.0, (midi - 69.0) / 12.0);
+                            phase += 2.0 * juce::MathConstants<double>::pi * f0 / sr;
+                            double v = 0.0;
+                            for (int h = 1; h <= 20; ++h)
+                            {
+                                const double f = f0 * h;
+                                const double shape = std::exp (-std::pow ((f - 700.0) / 500.0, 2.0)) + 0.6 * std::exp (-std::pow ((f - 1200.0) / 600.0, 2.0)) + 0.15;
+                                v += std::sin (phase * h) * shape / h;
+                            }
+                            voice.setSample (0, i, (float) (0.25 * env * v));
+                        }
+                }
+            }
+            auto spread = [] (const PitchEdit::Analysis& a, double from, double to)
+            {
+                std::vector<float> v;
+                for (size_t f = 0; f < a.melody.pitch.size(); ++f)
+                {
+                    const auto t = a.melody.firstFrameSec + (double) f * a.melody.frameSec;
+                    if (t >= from && t < to && a.melody.pitch[f] > 0.0f) v.push_back (a.melody.pitch[f]);
+                }
+                if (v.size() < 4) return std::pair<float, float> { 0.0f, 0.0f };
+                double mean = 0.0; for (auto x : v) mean += x; mean /= (double) v.size();
+                double var = 0.0; for (auto x : v) var += (x - mean) * (x - mean);
+                std::nth_element (v.begin(), v.begin() + (long) v.size() / 2, v.end());
+                return std::pair<float, float> { v[v.size() / 2], (float) std::sqrt (var / (double) v.size()) };
+            };
+
+            // 1. The whole recording studied: three notes, where they were sung
+            const auto a = PitchEdit::analyse (voice, sr);
+            const bool ok1 = a.notes.size() == 3 && std::abs (a.notes[0].sung - 56.7f) < 0.1f && std::abs (a.notes[1].sung - 60.0f) < 0.1f
+                             && std::abs (a.notes[2].sung - 63.2f) < 0.1f;
+            std::cout << "  the recording studied: " << (int) a.notes.size() << " notes at";
+            for (auto& n : a.notes) std::cout << " " << juce::String (n.sung, 2);
+            std::cout << " (sung 56.70, 60.00, 63.20)" << (ok1 ? "  ok" : "  FAILED") << std::endl;
+            if (a.notes.size() != 3) return;
+
+            // 2. The key: A flat by 30 cents goes to A; a blue note stays blue when allowed
+            Theory::Key cMajor;
+            const auto n1 = PitchEdit::nearestInKey (56.7f, cMajor, true), blue = PitchEdit::nearestInKey (63.2f, cMajor, true),
+                       noBlue = PitchEdit::nearestInKey (63.2f, cMajor, false);
+            std::cout << "  nearest in C major: 56.7 -> " << n1 << ", a sung Eb with blue notes -> " << blue << ", without -> " << noBlue
+                      << (n1 == 57 && blue == 63 && noBlue == 64 ? "  ok" : "  FAILED") << std::endl;
+
+            // 3. Correct the flat note: it is on A now; the other notes are untouched, sample for sample
+            auto notes = a.notes;
+            PitchEdit::correct (notes[0], cMajor, true, 1.0f);
+            juce::AudioBuffer<float> fixed;
+            PitchEdit::render (voice, sr, a, notes, fixed);
+            const auto af = PitchEdit::analyse (fixed, sr);
+            const auto [p0, sd0] = spread (af, 1.2, 1.8);
+            float untouched = 0.0f;
+            for (int i = (int) (2.45 * sr); i < (int) (4.4 * sr); ++i) untouched = juce::jmax (untouched, std::abs (fixed.getSample (0, i) - voice.getSample (0, i)));
+            const auto levelChange = juce::Decibels::gainToDecibels (fixed.getRMSLevel (0, (int) (1.2 * sr), (int) (0.6 * sr)))
+                                   - juce::Decibels::gainToDecibels (voice.getRMSLevel (0, (int) (1.2 * sr), (int) (0.6 * sr)));
+            const bool ok3 = std::abs (p0 - 57.0f) < 0.08f && untouched == 0.0f && std::abs (levelChange) < 2.0f;
+            std::cout << "  the flat note corrected: heard at " << juce::String (p0, 2) << " (want 57.00), level " << juce::String (levelChange, 1)
+                      << " dB; the other notes " << (untouched == 0.0f ? "exactly as sung" : "changed") << (ok3 ? "  ok" : "  FAILED") << std::endl;
+
+            // 4. Drag the middle note up a whole step: it is heard there, with its vibrato
+            notes = a.notes;
+            notes[1].target = 62.0f;
+            juce::AudioBuffer<float> moved;
+            PitchEdit::render (voice, sr, a, notes, moved);
+            const auto am = PitchEdit::analyse (moved, sr);
+            const auto [pOrig, sdOrig] = spread (a, 2.5, 3.1);
+            const auto [p1, sd1] = spread (am, 2.5, 3.1);
+            const bool ok4 = std::abs (p1 - 62.0f) < 0.1f && sdOrig > 0.05f && sd1 > sdOrig * 0.6f && sd1 < sdOrig * 1.6f;
+            std::cout << "  a note dragged to D: heard at " << juce::String (p1, 2) << ", its vibrato " << juce::String (sd1, 2)
+                      << " (sung " << juce::String (sdOrig, 2) << ")" << (ok4 ? "  ok" : "  FAILED") << std::endl;
+
+            // 5. Straighten it fully: the wobble goes, the note stays
+            notes = a.notes;
+            notes[1].straighten = 1.0f;
+            juce::AudioBuffer<float> straight;
+            PitchEdit::render (voice, sr, a, notes, straight);
+            const auto as = PitchEdit::analyse (straight, sr);
+            const auto [p2, sd2] = spread (as, 2.5, 3.1);
+            const bool ok5 = std::abs (p2 - 60.0f) < 0.1f && sd2 < sdOrig * 0.4f;
+            std::cout << "  straightened 100 %: wobble " << juce::String (sdOrig, 2) << " -> " << juce::String (sd2, 2) << ", the note at "
+                      << juce::String (p2, 2) << (ok5 ? "  ok" : "  FAILED") << std::endl;
+
+            // 6. In the song: the clip plays the corrected recording; the changes are kept with it; back to as sung
+            {
+                const auto src = folder.getChildFile ("pitch_voice.wav");
+                src.deleteFile();
+                {
+                    std::unique_ptr<juce::AudioFormatWriter> w (WavFiles::writer (src, sr, 1, 24).release());
+                    w->writeFromAudioSampleBuffer (voice, 0, len);
+                }
+                auto editFile = folder.getChildFile ("pitch.tracktionedit");
+                editFile.deleteFile();
+                auto edit = te::createEmptyEdit (engine, editFile);
+                edit->editFileRetriever = [editFile] { return editFile; };
+                te::EditFileOperations (*edit).save (true, true, false);
+                edit->ensureNumberOfAudioTracks (1);
+                auto* track = te::getAudioTracks (*edit)[0];
+                auto clip = track->insertWaveClip ("voice", src, { { te::TimePosition(), te::TimePosition::fromSeconds (5.0) }, {} }, false);
+                auto* wc = dynamic_cast<te::WaveAudioClip*> (clip.get());
+                notes = a.notes;
+                PitchEdit::correct (notes[0], cMajor, true, 1.0f);
+                juce::String report;
+                const bool used = wc != nullptr && PitchEdit::use (*wc, fixed, sr, notes, report);
+                const auto playing = wc != nullptr ? wc->getOriginalFile() : juce::File();
+                const auto kept = wc != nullptr ? PitchEdit::savedNotes (*wc) : std::vector<PitchEdit::Note>();
+                const bool ok6 = used && PitchEdit::isEdited (*wc) && playing != src && playing.existsAsFile()
+                                 && PitchEdit::recordingAsSung (*wc) == src && kept.size() == 1 && std::abs (kept[0].target - 57.0f) < 0.01f;
+                std::cout << "  in the song: the clip plays \"" << playing.getFileName() << "\", " << (int) kept.size()
+                          << " changed note kept with it (" << report << ")" << (ok6 ? "  ok" : "  FAILED") << std::endl;
+                if (wc != nullptr) PitchEdit::restore (*wc);
+                const bool ok7 = wc != nullptr && ! PitchEdit::isEdited (*wc) && wc->getOriginalFile() == src && PitchEdit::savedNotes (*wc).empty();
+                std::cout << "  back to the notes as sung: \"" << (wc != nullptr ? wc->getOriginalFile().getFileName() : juce::String()) << "\""
+                          << (ok7 ? "  ok" : "  FAILED") << std::endl;
+            }
+        }
+
+        //======================================================================
+        //  1.35: harmonies that follow runs in the key and keep the words clear;
+        //  the vocal echo; the vocal level rider
+        //======================================================================
+        void vocalPart3Tests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "harmonies, echo and level rider (1.35):" << std::endl;
+            const double sr = 44100.0;
+            const auto twoPi = 2.0 * juce::MathConstants<double>::pi;
+            auto writeMono = [&] (const juce::File& f, const juce::AudioBuffer<float>& b)
+            {
+                f.deleteFile();
+                std::unique_ptr<juce::AudioFormatWriter> w (WavFiles::writer (f, sr, 1, 24).release());
+                w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            };
+            // A sung vowel at a moving pitch (MIDI notes per sample)
+            auto sing = [&] (juce::AudioBuffer<float>& b, int from, int to, std::function<double (double)> midiAt, double gain)
+            {
+                double phase = 0.0;
+                for (int i = from; i < to; ++i)
+                {
+                    const double t = (i - from) / sr;
+                    const double env = juce::jlimit (0.0, 1.0, juce::jmin (t, (to - i) / sr) / 0.02);
+                    const double f0 = 440.0 * std::pow (2.0, (midiAt (t) - 69.0) / 12.0);
+                    phase += twoPi * f0 / sr;
+                    double v = 0.0;
+                    for (int h = 1; h <= 16; ++h)
+                    {
+                        const double f = f0 * h;
+                        v += std::sin (phase * h) * (std::exp (-std::pow ((f - 700.0) / 500.0, 2.0)) + 0.6 * std::exp (-std::pow ((f - 1200.0) / 600.0, 2.0)) + 0.15) / h;
+                    }
+                    b.setSample (0, i, b.getSample (0, i) + (float) (gain * env * v));
+                }
+            };
+            auto medianPitch = [] (const Harmony::Melody& m, double from, double to)
+            {
+                std::vector<float> v;
+                for (size_t f = 0; f < m.pitch.size(); ++f)
+                {
+                    const auto t = m.firstFrameSec + (double) f * m.frameSec;
+                    if (t >= from && t < to && m.pitch[f] > 0.0f) v.push_back (m.pitch[f]);
+                }
+                if (v.empty()) return 0.0f;
+                std::nth_element (v.begin(), v.begin() + (long) v.size() / 2, v.end());
+                return v[v.size() / 2];
+            };
+
+            // 1. A fast gospel run in one breath, C D E F G (0.13 s each) over C: the third above stays in the key
+            {
+                juce::AudioBuffer<float> lead (1, (int) (2.5 * sr));
+                lead.clear();
+                const int run[] = { 60, 62, 64, 65, 67 };
+                sing (lead, (int) (0.5 * sr), (int) (0.5 * sr + 5 * 0.13 * sr + 0.3 * sr), [&run] (double t)
+                {
+                    const int k = juce::jlimit (0, 4, (int) (t / 0.13));
+                    return (double) run[k];
+                }, 0.25);
+                const auto src = folder.getChildFile ("run_lead.wav");
+                writeMono (src, lead);
+                Harmony::Context ctx;                                     // C major, no chords: follows the key
+                const auto melody = Harmony::fitToSong (Harmony::findMelody (src), ctx);
+                const auto dest = folder.getChildFile ("run_third_up.wav");
+                dest.deleteFile();
+                const bool rendered = Harmony::renderPart (src, melody, ctx, 4, 1, 0.0f, dest);
+                const auto heard = Harmony::findMelody (dest);
+                const int want[] = { 64, 65, 67, 69, 71 };               // E F G A B: in C major
+                int inKey = 0;
+                juce::String got;
+                for (int k = 0; k < 5; ++k)
+                {
+                    const auto p = medianPitch (heard, 0.5 + k * 0.13 + 0.035, 0.5 + (k + 1) * 0.13 - 0.035);
+                    got << " " << juce::String (p, 1);
+                    if (std::abs (p - (float) want[k]) < 0.35f) ++inKey;
+                }
+                std::cout << "  a fast run C D E F G, third above:" << got << " (want 64 65 67 69 71): " << inKey << " of 5 in the key"
+                          << (rendered && inKey >= 4 ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 2. The words stay clear: an "s" between two sung notes is in the harmony as sung (not moved), softer
+            {
+                juce::AudioBuffer<float> lead (1, (int) (3.0 * sr));
+                lead.clear();
+                sing (lead, (int) (0.5 * sr), (int) (1.3 * sr), [] (double) { return 64.0; }, 0.25);
+                sing (lead, (int) (1.6 * sr), (int) (2.4 * sr), [] (double) { return 67.0; }, 0.25);
+                juce::Random rnd (3);
+                juce::IIRFilter hp;
+                hp.setCoefficients (juce::IIRCoefficients::makeHighPass (sr, 4500.0));
+                for (int i = (int) (1.38 * sr); i < (int) (1.52 * sr); ++i)
+                    lead.setSample (0, i, hp.processSingleSampleRaw (0.4f * (rnd.nextFloat() * 2.0f - 1.0f)));
+                const auto src = folder.getChildFile ("s_lead.wav");
+                writeMono (src, lead);
+                Harmony::Context ctx;
+                const auto melody = Harmony::fitToSong (Harmony::findMelody (src), ctx);
+                const auto dest = folder.getChildFile ("s_third_up.wav");
+                dest.deleteFile();
+                Harmony::renderPart (src, melody, ctx, 4, 1, 0.0f, dest);
+                double hsr = sr;
+                const auto h = readWav (dest, hsr);
+                // How alike the harmony's "s" is to the lead's (1 = the same sound)
+                double xy = 0.0, xx = 0.0, yy = 0.0;
+                for (int i = (int) (1.41 * sr); i < (int) (1.49 * sr) && i < h.getNumSamples(); ++i)
+                {
+                    const double x = lead.getSample (0, i), y = h.getSample (0, i);
+                    xy += x * y; xx += x * x; yy += y * y;
+                }
+                const auto alike = xy / std::sqrt (xx * yy + 1.0e-20);
+                const auto softer = 10.0 * std::log10 ((yy + 1.0e-20) / (xx + 1.0e-20));
+                std::cout << "  the \"s\" between two notes in the harmony: " << juce::String (alike, 2) << " alike the lead's (1 = the same), "
+                          << juce::String (softer, 1) << " dB" << (alike > 0.9 && softer < -3.0 && softer > -20.0 ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 3. The parts sing the plain chord: over Cmaj9 the alto under E is C (the 9th and 7th are left out)
+            {
+                Theory::Key c;
+                Harmony::ChordSpan rich;
+                rich.upper = { 0, 2, 4, 7, 11 };
+                rich.bass = 0;
+                rich.triad = { 0, 4, 7 };
+                const auto alto = Harmony::harmonyNote (0, 65, &rich, c, 0);     // F over Cmaj9: not a chord note
+                const auto plain = Harmony::harmonyNote (0, 67, &rich, c, 0);
+                std::cout << "  over Cmaj9: under F the alto sings " << alto << ", under G " << plain << " (want 62 or 60, 64)"
+                          << ((alto == 62 || alto == 60) && plain == 64 ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // Render helper for the effects
+            auto render = [&] (const juce::AudioBuffer<float>& in, const juce::String& name, std::function<void (te::AudioTrack&)> setup)
+            {
+                const auto src = folder.getChildFile (name + "_src.wav");
+                writeMono (src, in);
+                auto editFile = folder.getChildFile (name + ".tracktionedit");
+                editFile.deleteFile();
+                auto edit = te::createEmptyEdit (engine, editFile);
+                edit->editFileRetriever = [editFile] { return editFile; };
+                te::EditFileOperations (*edit).save (true, true, false);
+                edit->ensureNumberOfAudioTracks (1);
+                auto* track = te::getAudioTracks (*edit)[0];
+                const auto secs = in.getNumSamples() / sr;
+                track->insertWaveClip ("v", src, { { te::TimePosition(), te::TimePosition::fromSeconds (secs) }, {} }, false);
+                if (setup) setup (*track);
+                const auto out = folder.getChildFile (name + ".wav");
+                te::Renderer::Parameters p (*edit);
+                p.time = { te::TimePosition(), te::TimePosition::fromSeconds (secs) };
+                p.audioFormat = engine.getAudioFileFormatManager().getWavFormat();
+                p.bitDepth = 24;
+                p.canRenderInMono = false;
+                p.destFile = out;
+                out.deleteFile();
+                bool finished = false;
+                auto handle = te::EditRenderer::render (p, [&finished] (tl::expected<juce::File, std::string>) { finished = true; });
+                for (int i = 0; i < 3000 && ! finished; ++i)
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+                double osr = sr;
+                auto b = readWav (out, osr);
+                if (b.getNumSamples() < in.getNumSamples() - 10) b.setSize (2, in.getNumSamples(), false, true);
+                return b;
+            };
+            auto echoOn = [&] (te::AudioTrack& t, float duck, float fb, int timeIdx, float dry)
+            {
+                auto p = Mixing::createBuiltIn (t.edit, VocalDelayPlugin::xmlTypeName);
+                t.pluginList.insertPlugin (p, 0, nullptr);
+                if (auto* d = dynamic_cast<VocalDelayPlugin*> (p.get()))
+                {
+                    d->setTempoForTests (120.0);
+                    d->timeIndex.setParameter ((float) timeIdx, juce::dontSendNotification);
+                    d->feedback.setParameter (fb, juce::dontSendNotification);
+                    d->ducking.setParameter (duck, juce::dontSendNotification);
+                    d->width.setParameter (0.0f, juce::dontSendNotification);
+                    d->wetDb.setParameter (0.0f, juce::dontSendNotification);
+                    d->dryDb.setParameter (dry, juce::dontSendNotification);
+                }
+            };
+
+            // 4. The echo comes back in time with the song (1/4 note at 120 BPM = 0.5 s), softer each time, darker
+            {
+                juce::AudioBuffer<float> burst (1, (int) (3.0 * sr));
+                burst.clear();
+                sing (burst, (int) (0.5 * sr), (int) (0.6 * sr), [] (double) { return 69.0; }, 0.3);
+                const auto out = render (burst, "echo_time", [&] (te::AudioTrack& t) { echoOn (t, 0.0f, 30.0f, 0, -60.0f); });
+                const auto first = rmsDb (out, 0, sr, 1.0, 1.1), second = rmsDb (out, 0, sr, 1.5, 1.6), before = rmsDb (out, 0, sr, 0.75, 0.95);
+                const auto drop = first - second;
+                const bool ok = first > before + 20.0 && drop > 7.0 && drop < 16.0;
+                std::cout << "  the echo at 0.5 s (a 1/4 note at 120 BPM): " << juce::String (first, 1) << " dB, the next one "
+                          << juce::String (drop, 1) << " dB softer, nothing between (" << juce::String (before, 1) << " dB)" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 5. Ducking: the echo is much quieter while the voice sings and opens up after
+            {
+                juce::AudioBuffer<float> line (1, (int) (3.5 * sr));
+                line.clear();
+                sing (line, (int) (0.3 * sr), (int) (2.0 * sr), [] (double t) { return 64.0 + (t > 0.8 ? 3.0 : 0.0); }, 0.25);
+                const auto open = render (line, "echo_noduck", [&] (te::AudioTrack& t) { echoOn (t, 0.0f, 30.0f, 1, -60.0f); });
+                const auto ducked = render (line, "echo_duck", [&] (te::AudioTrack& t) { echoOn (t, 100.0f, 30.0f, 1, -60.0f); });
+                const auto during = rmsDb (open, 0, sr, 1.0, 1.9) - rmsDb (ducked, 0, sr, 1.0, 1.9);
+                const auto after = rmsDb (open, 0, sr, 2.5, 2.85) - rmsDb (ducked, 0, sr, 2.5, 2.85);   // it opens over about 0.4 s
+                std::cout << "  ducking: the echo " << juce::String (during, 1) << " dB quieter while singing, " << juce::String (after, 1)
+                          << " dB in the gap after" << (during > 8.0 && after < 3.0 ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 6. The level rider brings a soft line and a strong line closer, before the compressor
+            {
+                juce::AudioBuffer<float> lines (1, (int) (5.0 * sr));
+                lines.clear();
+                sing (lines, (int) (0.3 * sr), (int) (2.0 * sr), [] (double) { return 62.0; }, 0.03);     // soft
+                sing (lines, (int) (2.6 * sr), (int) (4.4 * sr), [] (double) { return 62.0; }, 0.3);      // strong (20 dB louder)
+                const auto out = render (lines, "rider", [&] (te::AudioTrack& t)
+                {
+                    auto p = Mixing::createBuiltIn (t.edit, VocalRiderPlugin::xmlTypeName);
+                    t.pluginList.insertPlugin (p, 0, nullptr);
+                    Mixing::applyPreset (*p, "Lead vocal: every word clear");
+                });
+                const auto gapBefore = rmsDb (lines, 0, sr, 3.2, 4.2) - rmsDb (lines, 0, sr, 1.0, 1.9);
+                const auto gapAfter = rmsDb (out, 0, sr, 3.2, 4.2) - rmsDb (out, 0, sr, 1.0, 1.9);
+                const auto peak = juce::Decibels::gainToDecibels (out.getMagnitude (0, 0, out.getNumSamples()));
+                std::cout << "  the level rider: a soft and a strong line " << juce::String (gapBefore, 1) << " dB apart, now "
+                          << juce::String (gapAfter, 1) << " dB" << (gapBefore - gapAfter > 10.0 && peak < 0.0f ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 7. The shared Delay of a new song is the vocal echo, all echo
+            {
+                auto editFile = folder.getChildFile ("sharedecho.tracktionedit");
+                editFile.deleteFile();
+                auto edit = te::createEmptyEdit (engine, editFile);
+                edit->ensureNumberOfAudioTracks (1);
+                auto* ret = Mixing::ensureReturn (*edit, Mixing::delayBus);
+                VocalDelayPlugin* echo = nullptr;
+                if (ret != nullptr)
+                    for (auto* q : ret->pluginList.getPlugins())
+                        if (auto* d = dynamic_cast<VocalDelayPlugin*> (q)) echo = d;
+                const bool ok = echo != nullptr && echo->dryDb.getCurrentValue() <= -59.5f && echo->wetDb.getCurrentValue() > -0.5f;
+                std::cout << "  the shared Delay is the vocal echo (all echo, the dry voice stays on the track)" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
         }
 
         void scrollTests()
@@ -7719,7 +8778,7 @@ namespace RenderTest
                 "GPS_ONLY_BASS", "GPS_ONLY_BREATHS", "GPS_ONLY_BUSES", "GPS_ONLY_CLOSING", "GPS_ONLY_DEESS", "GPS_ONLY_DELAY", "GPS_ONLY_FEEL", "GPS_ONLY_FILES",
                 "GPS_ONLY_GUITAR", "GPS_ONLY_HARMONY", "GPS_ONLY_INSTALL", "GPS_ONLY_KEYCHANGE", "GPS_ONLY_KEYS", "GPS_ONLY_LAPTOP", "GPS_ONLY_LEAK", "GPS_ONLY_LEARN",
                 "GPS_ONLY_LIVELY", "GPS_ONLY_LOOPS", "GPS_ONLY_NAMES", "GPS_ONLY_ORGAN", "GPS_ONLY_PAD", "GPS_ONLY_MELODY", "GPS_ONLY_PERC", "GPS_ONLY_PSALMIST", "GPS_ONLY_RELEASE", "GPS_ONLY_ROLL", "GPS_ONLY_ROOM",
-                "GPS_ONLY_SAFETY", "GPS_ONLY_SCROLL", "GPS_ONLY_SFZ", "GPS_ONLY_TEMPOMAP", "GPS_ONLY_FOLDERS", "GPS_ONLY_SILENT", "GPS_ONLY_STEP22", "GPS_ONLY_TEMPO", "GPS_ONLY_TIMING", "GPS_ONLY_V120", "GPS_ONLY_VOICE", "GPS_REAL_SFZ" };
+                "GPS_ONLY_SAFETY", "GPS_ONLY_SCROLL", "GPS_ONLY_SFZ", "GPS_ONLY_TEMPOMAP", "GPS_ONLY_FOLDERS", "GPS_ONLY_RANGE", "GPS_ONLY_TRACKTOOLS", "GPS_ONLY_PLAYFEEL", "GPS_ONLY_VOCALSOUND", "GPS_ONLY_OVERDUB", "GPS_ONLY_PITCHEDIT", "GPS_ONLY_PART3", "GPS_ONLY_SECTIONMIX", "GPS_ONLY_SILENT", "GPS_ONLY_STEP22", "GPS_ONLY_TEMPO", "GPS_ONLY_TIMING", "GPS_ONLY_V120", "GPS_ONLY_VOICE", "GPS_REAL_SFZ" };
             bool otherOnly = false;
             for (auto* n : only) otherOnly = otherOnly || juce::SystemStats::getEnvironmentVariable (n, {}).isNotEmpty();
             const bool onlyRemote = juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_REMOTE", {}).isNotEmpty();
@@ -7746,6 +8805,10 @@ namespace RenderTest
         engine.getPluginManager().createBuiltInType<MasterPlugin>();
         engine.getPluginManager().createBuiltInType<VocalTunePlugin>();
         engine.getPluginManager().createBuiltInType<DeEsserPlugin>();
+        engine.getPluginManager().createBuiltInType<VocalEqPlugin>();
+        engine.getPluginManager().createBuiltInType<VocalCompPlugin>();
+        engine.getPluginManager().createBuiltInType<VocalDelayPlugin>();
+        engine.getPluginManager().createBuiltInType<VocalRiderPlugin>();
         engine.getPluginManager().createBuiltInType<RoomReverbPlugin>();
         engine.getPluginManager().createBuiltInType<AnalyserPlugin>();
 
@@ -8079,6 +9142,54 @@ namespace RenderTest
             return true;
         }
 
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_SECTIONMIX", {}).isNotEmpty())
+        {
+            sectionMixTests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_PART3", {}).isNotEmpty())
+        {
+            vocalPart3Tests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_PITCHEDIT", {}).isNotEmpty())
+        {
+            pitchEditTests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_OVERDUB", {}).isNotEmpty())
+        {
+            overdubTests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_VOCALSOUND", {}).isNotEmpty())
+        {
+            vocalSoundTests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_PLAYFEEL", {}).isNotEmpty())
+        {
+            playFeelTests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_TRACKTOOLS", {}).isNotEmpty())
+        {
+            trackToolTests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_RANGE", {}).isNotEmpty())
+        {
+            rangeTests (engine, folder);
+            return true;
+        }
+
         if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_FOLDERS", {}).isNotEmpty())
         {
             folderTests (engine, folder);
@@ -8243,6 +9354,14 @@ namespace RenderTest
         tempoMapTests (engine, folder);
         folderTests (engine, folder);
         crashReportTests (folder);
+        rangeTests (engine, folder);
+        sectionMixTests (engine, folder);
+        trackToolTests (engine, folder);
+        playFeelTests (engine, folder);
+        vocalSoundTests (engine, folder);
+        overdubTests (engine, folder);
+        pitchEditTests (engine, folder);
+        vocalPart3Tests (engine, folder);
         backingTests (engine, folder);
         bandControlTests (engine, folder);
         rollToolsTests();

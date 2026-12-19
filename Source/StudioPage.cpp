@@ -116,8 +116,11 @@ StudioPage::StudioPage (StudioEngine& e, SongLibrary& lib)
         chordPanelOpen = ! chordPanelOpen;
         StudioEngine::setSetting ("chordPanelOpen", chordPanelOpen ? 1 : 0);
         chordPanel->setVisible (chordPanelOpen);
+        timeline.setPaletteShown (chordPanelOpen);
         resized();
     };
+    chordPanel->onHide = [this] { if (chordPanelOpen && timeline.onTogglePalette) timeline.onTogglePalette(); };
+    timeline.setPaletteShown (chordPanelOpen);
     timeline.onChordSelected = [this] (const Theory::Chord* c) { chordPanel->showSuggestionsFor (c); };
     timeline.onSaveSelection = [this] { chordPanel->saveSelectionAsProgression(); };
 
@@ -285,6 +288,35 @@ StudioPage::StudioPage (StudioEngine& e, SongLibrary& lib)
     };
     punchButton.setColour (juce::TextButton::buttonOnColourId, StudioColours::bad);
     addAndMakeVisible (punchButton);
+
+    // ---- Overdub (1.33) -------------------------------------------------------
+    overdubButton.setClickingTogglesState (true);
+    overdubButton.setWantsKeyboardFocus (false);
+    overdubButton.setTooltip ("Overdub: on a keyboard or drum track, Record keeps going round the loop and each pass is added "
+                              "on top of the last, heard straight away: play the kick, then the snare, then the hi-hats. "
+                              "Each pass is one Undo. Your voice is never layered: audio tracks record takes as usual.");
+    overdubButton.setColour (juce::TextButton::buttonOnColourId, StudioColours::gold);
+    overdubButton.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+    overdubButton.setToggleState (engine.isOverdubEnabled(), juce::dontSendNotification);
+    overdubButton.onClick = [this]
+    {
+        engine.setOverdubEnabled (overdubButton.getToggleState());
+        lineUpBox.setEnabled (overdubButton.getToggleState());
+    };
+    addAndMakeVisible (overdubButton);
+    lineUpBox.addItemList (Overdub::lineUpNames(), 1);
+    lineUpBox.setSelectedItemIndex (engine.getOverdubLineUp(), juce::dontSendNotification);
+    lineUpBox.setTooltip ("Line up each layer: the notes you play move to the nearest 1/8 or 1/16 (where they start). \"As played\" keeps your own timing.");
+    lineUpBox.onChange = [this] { engine.setOverdubLineUp (lineUpBox.getSelectedItemIndex()); };
+    lineUpBox.setEnabled (overdubButton.getToggleState());
+    addAndMakeVisible (lineUpBox);
+    engine.onOverdubMessage = [safe = juce::Component::SafePointer<StudioPage> (this)] (const juce::String& m)
+    {
+        if (safe == nullptr) return;
+        safe->tempoStatus = m;
+        safe->repaint();
+        juce::Timer::callAfterDelay (9000, [safe, m] { if (safe != nullptr && safe->tempoStatus == m) { safe->tempoStatus = {}; safe->repaint(); } });
+    };
 
     writeButton.setClickingTogglesState (true);
     writeButton.setWantsKeyboardFocus (false);
@@ -763,6 +795,36 @@ void StudioPage::timerCallback()
         loopLength.setValue (count, juce::dontSendNotification);
     }
 
+    // Too loud (clipping) or very quiet microphone: said at once, in red at the top
+    {
+        const auto peak = engine.takeArmedInputPeakDb();
+        const auto now = juce::Time::getMillisecondCounter();
+        juce::String warning;
+        if (peak >= -0.5f)
+        {
+            warning = recording ? "TOO LOUD: this take is clipping - lower the microphone gain and sing it again"
+                                : "Too loud: the microphone is clipping - lower its gain before you record";
+            inputWarningUntil = now + 6000;
+        }
+        if (recording && ! engine.isOverdubbing())
+        {
+            loudestThisTake = juce::jmax (loudestThisTake, peak);
+            if (quietSinceMs == 0) quietSinceMs = now;
+            if (warning.isEmpty() && now - quietSinceMs > 8000 && loudestThisTake > -99.0f && loudestThisTake < -36.0f)
+            {
+                warning = "Very quiet: turn the microphone gain up (aim for Good level on the track's meter)";
+                inputWarningUntil = now + 4000;
+            }
+        }
+        else
+        {
+            loudestThisTake = -100.0f;
+            quietSinceMs = 0;
+        }
+        if (warning.isNotEmpty() && warning != inputWarning) { inputWarning = warning; repaint(); }
+        else if (inputWarning.isNotEmpty() && now > inputWarningUntil) { inputWarning = {}; repaint(); }
+    }
+
     playButton.setLit (playing && ! recording);
     recordButton.setLit (recording);
     loopButton.setLit (engine.isLooping());
@@ -771,12 +833,14 @@ void StudioPage::timerCallback()
     if (pos.bar != lastPosition.bar || pos.beat != lastPosition.beat || pos.countIn != lastPosition.countIn
         || pos.beatsInBar != lastPosition.beatsInBar
         || (int) (pos.seconds * 10) != (int) (lastPosition.seconds * 10)
-        || playing != lastPlaying || recording != lastRecording || takes != lastTakes)
+        || playing != lastPlaying || recording != lastRecording || takes != lastTakes
+        || (engine.isOverdubbing() ? engine.getOverdubPass() : 0) != lastPass)
     {
         lastPosition = pos;
         lastPlaying = playing;
         lastRecording = recording;
         lastTakes = takes;
+        lastPass = engine.isOverdubbing() ? engine.getOverdubPass() : 0;
         repaint (positionArea);
     }
 }
@@ -813,6 +877,16 @@ void StudioPage::paint (juce::Graphics& g)
                     : juce::String ("In the Song Library, choose a song and click Open in Studio. "
                                     "The keyboard still plays meanwhile."),
                 headerBox, compact ? juce::Justification::centredLeft : juce::Justification::topLeft, true);
+
+    if (inputWarning.isNotEmpty())
+    {
+        auto box = getLocalBounds().reduced (compact ? 160 : 260, 0).removeFromTop (compact ? 28 : 34).translated (0, compact ? 2 : 4);
+        g.setColour (StudioColours::bad);
+        g.fillRoundedRectangle (box.toFloat(), 6.0f);
+        g.setColour (juce::Colours::white);
+        g.setFont (studioFont (13.5f, true));
+        g.drawText (inputWarning, box.reduced (10, 0), juce::Justification::centred, true);
+    }
 
     // ---- Cards --------------------------------------------------------------
     for (auto cardArea : { transportCard, metronomeCard })
@@ -857,8 +931,15 @@ void StudioPage::paint (juce::Graphics& g)
         const auto mins = (int) (secs / 60.0);
         g.setFont (studioFont (12.5f));
         g.setColour (textDim);
-        g.drawText (juce::String (mins) + ":" + juce::String (secs - mins * 60.0, 1).paddedLeft ('0', 4),
-                    top, juce::Justification::centredRight);
+        if (lastPass > 0)
+        {
+            g.setColour (gold);
+            g.setFont (studioFont (12.5f, true));
+            g.drawText ("LAYER " + juce::String (lastPass), top, juce::Justification::centredRight);
+        }
+        else
+            g.drawText (juce::String (mins) + ":" + juce::String (secs - mins * 60.0, 1).paddedLeft ('0', 4),
+                        top, juce::Justification::centredRight);
 
         // Beat lights: beat 1 gold, main pulses of 6/8 and 12/8 larger.
         const auto beats = juce::jlimit (1, 16, p.beatsInBar);
@@ -953,7 +1034,8 @@ void StudioPage::resized()
     // ---- Metronome and loop card --------------------------------------------
     for (juce::Component* c : { (juce::Component*) &clickButton, (juce::Component*) &clickSoundBox,
                                 (juce::Component*) &clickVolume, (juce::Component*) &accentToggle,
-                                (juce::Component*) &countInBox, (juce::Component*) &loopStart, (juce::Component*) &loopLength })
+                                (juce::Component*) &countInBox, (juce::Component*) &loopStart, (juce::Component*) &loopLength,
+                                (juce::Component*) &overdubButton, (juce::Component*) &lineUpBox })
         c->setVisible (! editorOpen);
 
     if (editorOpen)
@@ -977,6 +1059,9 @@ void StudioPage::resized()
         countInBox.setBounds (field (m, 130, "Count-in (recording)"));
         loopStart.setBounds (field (m, 120, "Loop from bar"));
         loopLength.setBounds (field (m, 140, "Loop length"));
+        m.removeFromLeft (6);
+        overdubButton.setBounds (field (m, 86, "Layer loops"));
+        lineUpBox.setBounds (field (m, 140, "Line up each layer"));
     }
 
     area.removeFromTop (this->compact ? 5 : 8);

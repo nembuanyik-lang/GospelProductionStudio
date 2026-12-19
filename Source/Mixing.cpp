@@ -1,5 +1,9 @@
 #include "Mixing.h"
 #include "DeEsserPlugin.h"
+#include "VocalEqPlugin.h"
+#include "VocalCompPlugin.h"
+#include "VocalDelayPlugin.h"
+#include "VocalRiderPlugin.h"
 #include "RoomReverbPlugin.h"
 #include "StudioLookAndFeel.h"
 #include "MasterPlugin.h"
@@ -102,14 +106,17 @@ te::AudioTrack* ensureReturn (te::Edit& edit, int bus)
     }
     else
     {
-        if (auto p = edit.getPluginCache().createNewPlugin (te::DelayPlugin::xmlTypeName, {}))
+        // 1.35: the vocal echo, all echo (the dry voice stays on each track): in time with the
+        // song, darker each time round, quieter while the voice sings
+        if (auto p = edit.getPluginCache().createNewPlugin (VocalDelayPlugin::xmlTypeName, {}))
         {
-            if (auto* d = dynamic_cast<te::DelayPlugin*> (p.get()))
+            if (auto* d = dynamic_cast<VocalDelayPlugin*> (p.get()))
             {
-                // A dotted-eighth echo at the song's tempo
-                d->lengthMs = juce::roundToInt (60000.0 / tempoAtStart (edit) * 0.75);
-                d->feedbackValue = -10.0f;
-                d->mixValue = 1.0f;
+                d->timeIndex.setParameter (1.0f, juce::dontSendNotification);     // dotted 1/8
+                d->feedback.setParameter (25.0f, juce::dontSendNotification);
+                d->wetDb.setParameter (0.0f, juce::dontSendNotification);
+                d->dryDb.setParameter (-60.0f, juce::dontSendNotification);
+                d->ducking.setParameter (60.0f, juce::dontSendNotification);
             }
             track->pluginList.insertPlugin (p, 1, nullptr);
         }
@@ -194,6 +201,10 @@ const std::vector<BuiltIn>& builtInEffects()
 {
     static const std::vector<BuiltIn> list {
         { VocalTunePlugin::xmlTypeName,      "Vocal tuning",    "gentle pitch correction for a voice" },
+        { VocalEqPlugin::xmlTypeName,        "Vocal EQ",        "low cut, less mud, clear words, a little air" },
+        { VocalCompPlugin::xmlTypeName,      "Vocal compressor", "two-stage, like the pros: even and warm" },
+        { VocalRiderPlugin::xmlTypeName,     "Vocal level rider", "soft words and strong lines at one level" },
+        { VocalDelayPlugin::xmlTypeName,     "Vocal echo",      "in time with the song, quieter while you sing" },
         { te::EqualiserPlugin::xmlTypeName,  "EQ (4 bands)",    "shape the tone: less mud, more clarity" },
         { te::CompressorPlugin::xmlTypeName, "Compressor",      "even out loud and soft words" },
         { DeEsserPlugin::xmlTypeName,        "De-esser",        "soften harsh S and SH sounds in a voice" },
@@ -220,6 +231,7 @@ te::Plugin::Ptr createBuiltIn (te::Edit& edit, const juce::String& type)
     {
         d->lengthMs = juce::roundToInt (60000.0 / tempoAtStart (edit) * 0.75);
         d->mixValue = 0.25f;
+        if (d->mixProportion != nullptr) d->mixProportion->setParameter (0.25f, juce::dontSendNotification);
     }
     if (auto* rr = dynamic_cast<RoomReverbPlugin*> (p.get()))
     {
@@ -316,6 +328,42 @@ namespace
             { "Church",                 { { "room size", 0.72f }, { "damping", 0.45f } } },
             { "Big cathedral",          { { "room size", 0.9f },  { "damping", 0.3f } } },
         };
+        static const std::vector<Preset> veq {
+            { "Lead vocal: warm",              { { "low cut", 85 },  { "mud cut", 2.0f }, { "mud freq", 320 }, { "presence", 1.5f }, { "presence freq", 3000 }, { "air", 1.0f }, { "output", 0 } } },
+            { "Lead vocal: clear",             { { "low cut", 100 }, { "mud cut", 2.5f }, { "mud freq", 300 }, { "presence", 3.0f }, { "presence freq", 3500 }, { "air", 2.5f }, { "output", 0 } } },
+            { "Lead vocal: bright and airy",   { { "low cut", 110 }, { "mud cut", 3.0f }, { "mud freq", 300 }, { "presence", 3.5f }, { "presence freq", 4000 }, { "air", 4.5f }, { "output", -1 } } },
+            { "Low voice (men): less boom",    { { "low cut", 75 },  { "mud cut", 3.5f }, { "mud freq", 230 }, { "presence", 2.5f }, { "presence freq", 3000 }, { "air", 2.0f }, { "output", 0 } } },
+            { "High voice (women, children)",  { { "low cut", 120 }, { "mud cut", 2.0f }, { "mud freq", 350 }, { "presence", 2.0f }, { "presence freq", 3800 }, { "air", 2.5f }, { "output", 0 } } },
+            { "Choir and backing: soft",       { { "low cut", 140 }, { "mud cut", 2.0f }, { "mud freq", 280 }, { "presence", 0.5f }, { "presence freq", 2800 }, { "air", 1.5f }, { "output", 0 } } },
+            { "Spoken word: clear",            { { "low cut", 120 }, { "mud cut", 3.0f }, { "mud freq", 300 }, { "presence", 3.0f }, { "presence freq", 2500 }, { "air", 0.0f }, { "output", 0 } } },
+            { "Laptop microphone: less boxy",  { { "low cut", 150 }, { "mud cut", 4.5f }, { "mud freq", 420 }, { "presence", 2.0f }, { "presence freq", 3000 }, { "air", 1.5f }, { "output", 1 } } },
+            { "Flat (no change)",              { { "low cut", 30 },  { "mud cut", 0.0f }, { "presence", 0.0f }, { "air", 0.0f }, { "output", 0 } } },
+        };
+        static const std::vector<Preset> vcomp {
+            { "Gentle (worship ballad)",            { { "peak control", 3 }, { "smoothing", 4 }, { "warmth", 2 }, { "output", 0 } } },
+            { "Radio gospel (strong and up front)", { { "peak control", 6 }, { "smoothing", 7 }, { "warmth", 4 }, { "output", 0 } } },
+            { "Powerful singer (big notes)",        { { "peak control", 7 }, { "smoothing", 5 }, { "warmth", 3 }, { "output", 0 } } },
+            { "Soft singer (bring it up)",          { { "peak control", 2 }, { "smoothing", 7 }, { "warmth", 3 }, { "output", 1 } } },
+            { "Choir glue",                         { { "peak control", 2 }, { "smoothing", 4 }, { "warmth", 2 }, { "output", 0 } } },
+            { "Spoken word: steady",                { { "peak control", 5 }, { "smoothing", 6 }, { "warmth", 1 }, { "output", 0 } } },
+            { "Clean (no warmth)",                  { { "peak control", 4 }, { "smoothing", 5 }, { "warmth", 0 }, { "output", 0 } } },
+        };
+        static const std::vector<Preset> rider {
+            { "Lead vocal: gentle",                 { { "level", -20 }, { "range", 4 }, { "speed", 400 } } },
+            { "Lead vocal: every word clear",       { { "level", -20 }, { "range", 8 }, { "speed", 250 } } },
+            { "Choir and backing",                  { { "level", -22 }, { "range", 4 }, { "speed", 600 } } },
+            { "Preaching and spoken word",          { { "level", -20 }, { "range", 10 }, { "speed", 200 } } },
+        };
+        static const std::vector<Preset> echo {
+            { "Worship ballad: dotted 1/8, soft",   { { "echo time", 1 }, { "repeats", 25 }, { "tone", 4500 }, { "ducking", 60 }, { "width", 70 }, { "echo level", -16 } } },
+            { "Praise: 1/8, short",                 { { "echo time", 2 }, { "repeats", 15 }, { "tone", 5000 }, { "ducking", 70 }, { "width", 60 }, { "echo level", -18 } } },
+            { "Big ending: 1/4, long",              { { "echo time", 0 }, { "repeats", 45 }, { "tone", 4000 }, { "ducking", 50 }, { "width", 80 }, { "echo level", -12 } } },
+            { "Slapback (1/16, one echo)",          { { "echo time", 5 }, { "repeats", 0 }, { "tone", 6000 }, { "ducking", 30 }, { "width", 20 }, { "echo level", -18 } } },
+        };
+        if (type == VocalRiderPlugin::xmlTypeName)     return rider;
+        if (type == VocalDelayPlugin::xmlTypeName)     return echo;
+        if (type == VocalEqPlugin::xmlTypeName)        return veq;
+        if (type == VocalCompPlugin::xmlTypeName)      return vcomp;
         if (type == te::EqualiserPlugin::xmlTypeName)  return eq;
         if (type == te::CompressorPlugin::xmlTypeName) return comp;
         if (type == te::ReverbPlugin::xmlTypeName)     return reverb;
@@ -347,7 +395,7 @@ namespace
             slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
             slider.setRange (range.getStart(), range.getEnd(), 0.0);
             const auto id = p.paramID.toLowerCase();
-            if (id.contains ("freq") || id == "frequency")
+            if (id.contains ("freq") || id == "frequency" || id == "low cut" || id == "tone")
             {
                 // Hearing is logarithmic: the middle of the slider is the middle in octaves
                 const auto mid = std::sqrt (juce::jmax (1.0f, range.getStart()) * range.getEnd());
@@ -358,7 +406,7 @@ namespace
                 slider.setSkewFactorFromMidPoint (1.0);
             else if (id == "threshold")
                 slider.setSkewFactorFromMidPoint (0.25);
-            if (id == "room")
+            if (id == "room" || id == "echo time")
                 slider.setRange (range.getStart(), range.getEnd(), 1.0);      // one room or the next, nothing between
             slider.setValue (p.getCurrentValue(), juce::dontSendNotification);
             slider.setDoubleClickReturnValue (true, p.getDefaultValue().value_or (range.getStart()));
@@ -431,6 +479,118 @@ namespace
         float shown = 0.0f;
     };
 
+    // Vocal compressor: how much each stage is turning the voice down right now
+    class CompMeter final : public juce::Component, private juce::Timer
+    {
+    public:
+        explicit CompMeter (VocalCompPlugin& p) : plugin (&p), keep (&p)  { startTimerHz (20); }
+
+        void paint (juce::Graphics& g) override
+        {
+            auto r = getLocalBounds().toFloat();
+            auto drawBar = [&g] (juce::Rectangle<float> row, const char* label, float db, juce::Colour c)
+            {
+                g.setColour (juce::Colours::white.withAlpha (0.75f));
+                g.setFont (juce::FontOptions (13.0f));
+                g.drawText (label, row.removeFromLeft (130), juce::Justification::centredLeft);
+                auto bar = row.removeFromLeft (row.getWidth() - 90).reduced (4, 6);
+                g.setColour (juce::Colour (0xff2a2e36));
+                g.fillRoundedRectangle (bar, 3.0f);
+                g.setColour (c);
+                g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, db / 12.0f)), 3.0f);
+                g.setColour (juce::Colour (0xffd4a843));
+                g.drawText (juce::String (db, 1) + " dB", row, juce::Justification::centredRight);
+            };
+            drawBar (r.removeFromTop (r.getHeight() * 0.5f), "Catching peaks", shownPeak, juce::Colour (0xffe07a4f));
+            drawBar (r, "Smoothing", shownSmooth, juce::Colour (0xff4caf7d));
+        }
+
+    private:
+        void timerCallback() override
+        {
+            if (plugin == nullptr) return;
+            const auto p = plugin->getPeakReductionDb(), s = plugin->getSmoothReductionDb();
+            shownPeak = p > shownPeak ? p : shownPeak * 0.85f;
+            shownSmooth = s > shownSmooth ? s : shownSmooth * 0.9f;
+            repaint();
+        }
+
+        VocalCompPlugin* plugin = nullptr;
+        te::Plugin::Ptr keep;
+        float shownPeak = 0.0f, shownSmooth = 0.0f;
+    };
+
+    // Vocal level rider: how far it is turning the voice up or down right now
+    class RiderMeter final : public juce::Component, private juce::Timer
+    {
+    public:
+        explicit RiderMeter (VocalRiderPlugin& p) : plugin (&p), keep (&p)  { startTimerHz (20); }
+        void paint (juce::Graphics& g) override
+        {
+            auto r = getLocalBounds().toFloat();
+            g.setColour (juce::Colours::white.withAlpha (0.75f));
+            g.setFont (juce::FontOptions (13.0f));
+            g.drawText ("Riding the level", r.removeFromLeft (130), juce::Justification::centredLeft);
+            auto bar = r.removeFromLeft (r.getWidth() - 90).reduced (4, 7);
+            g.setColour (juce::Colour (0xff2a2e36));
+            g.fillRoundedRectangle (bar, 3.0f);
+            const auto range = plugin != nullptr ? juce::jmax (1.0f, plugin->rangeDb.getCurrentValue()) : 6.0f;
+            const auto frac = juce::jlimit (-1.0f, 1.0f, shown / range);
+            const auto mid = bar.getCentreX();
+            g.setColour (frac >= 0.0f ? juce::Colour (0xff4caf7d) : juce::Colour (0xffe07a4f));
+            g.fillRect (frac >= 0.0f ? juce::Rectangle<float> (mid, bar.getY(), bar.getWidth() * 0.5f * frac, bar.getHeight())
+                                     : juce::Rectangle<float> (mid + bar.getWidth() * 0.5f * frac, bar.getY(), -bar.getWidth() * 0.5f * frac, bar.getHeight()));
+            g.setColour (juce::Colours::white.withAlpha (0.4f));
+            g.drawVerticalLine ((int) mid, bar.getY(), bar.getBottom());
+            g.setColour (juce::Colour (0xffd4a843));
+            g.drawText ((shown > 0.05f ? "+" : "") + juce::String (shown, 1) + " dB", r, juce::Justification::centredRight);
+        }
+    private:
+        void timerCallback() override   { if (plugin != nullptr) { shown = plugin->getRidingDb(); repaint(); } }
+        VocalRiderPlugin* plugin = nullptr;
+        te::Plugin::Ptr keep;
+        float shown = 0.0f;
+    };
+
+    // Vocal EQ: the curve of the current settings, 20 Hz to 20 kHz
+    class EqCurve final : public juce::Component, private juce::Timer
+    {
+    public:
+        explicit EqCurve (VocalEqPlugin& p) : plugin (&p), keep (&p)  { startTimerHz (10); }
+
+        void paint (juce::Graphics& g) override
+        {
+            auto r = getLocalBounds().toFloat().reduced (1.0f);
+            g.setColour (juce::Colour (0xff22262d));
+            g.fillRoundedRectangle (r, 4.0f);
+            auto xFor = [&r] (double f) { return r.getX() + r.getWidth() * (float) (std::log (f / 20.0) / std::log (1000.0)); };
+            auto yFor = [&r] (float db) { return r.getCentreY() - r.getHeight() * 0.5f * juce::jlimit (-1.0f, 1.0f, db / 15.0f); };
+            g.setColour (juce::Colours::white.withAlpha (0.08f));
+            for (double f : { 100.0, 1000.0, 10000.0 })
+                g.drawVerticalLine ((int) xFor (f), r.getY(), r.getBottom());
+            g.drawHorizontalLine ((int) yFor (0.0f), r.getX(), r.getRight());
+            g.setColour (juce::Colours::white.withAlpha (0.4f));
+            g.setFont (juce::FontOptions (11.0f));
+            g.drawText ("100 Hz", juce::Rectangle<float> (xFor (100.0) + 3, r.getBottom() - 15, 50, 14), juce::Justification::left);
+            g.drawText ("1 kHz", juce::Rectangle<float> (xFor (1000.0) + 3, r.getBottom() - 15, 50, 14), juce::Justification::left);
+            g.drawText ("10 kHz", juce::Rectangle<float> (xFor (10000.0) + 3, r.getBottom() - 15, 50, 14), juce::Justification::left);
+            juce::Path p;
+            for (int i = 0; i <= 120; ++i)
+            {
+                const auto f = 20.0 * std::pow (1000.0, i / 120.0);
+                const auto pt = juce::Point<float> (xFor (f), yFor (plugin->responseDb (f)));
+                if (i == 0) p.startNewSubPath (pt); else p.lineTo (pt);
+            }
+            g.setColour (juce::Colour (0xffd4a843));
+            g.strokePath (p, juce::PathStrokeType (2.0f));
+        }
+
+    private:
+        void timerCallback() override   { repaint(); }
+        VocalEqPlugin* plugin = nullptr;
+        te::Plugin::Ptr keep;
+    };
+
     class GenericEditor final : public te::Plugin::EditorComponent
     {
     public:
@@ -501,6 +661,21 @@ namespace
                 meter = std::make_unique<ReductionMeter> (*de);
                 addAndMakeVisible (*meter);
             }
+            if (auto* vc = dynamic_cast<VocalCompPlugin*> (&p))
+            {
+                compMeter = std::make_unique<CompMeter> (*vc);
+                addAndMakeVisible (*compMeter);
+            }
+            if (auto* vr = dynamic_cast<VocalRiderPlugin*> (&p))
+            {
+                riderMeter = std::make_unique<RiderMeter> (*vr);
+                addAndMakeVisible (*riderMeter);
+            }
+            if (auto* veq = dynamic_cast<VocalEqPlugin*> (&p))
+            {
+                eqCurve = std::make_unique<EqCurve> (*veq);
+                addAndMakeVisible (*eqCurve);
+            }
 
             // Room reverb: a recording of a real room instead of the built-in one
             if (auto* rr = dynamic_cast<RoomReverbPlugin*> (&p))
@@ -534,7 +709,8 @@ namespace
                 for (auto* c : std::initializer_list<juce::Component*> { &loadRoom, &builtInRoom, &roomStatus }) addAndMakeVisible (c);
             }
 
-            const auto extra = (dynamic_cast<te::DelayPlugin*> (&p) != nullptr ? 70 : 0) + (meter != nullptr ? 36 : 0) + (roomPlugin != nullptr ? 66 : 0);
+            const auto extra = (dynamic_cast<te::DelayPlugin*> (&p) != nullptr ? 70 : 0) + (meter != nullptr ? 36 : 0) + (roomPlugin != nullptr ? 66 : 0)
+                              + (compMeter != nullptr ? 64 : 0) + (eqCurve != nullptr ? 130 : 0) + (riderMeter != nullptr ? 36 : 0);
             setSize (520, 70 + rows.size() * 30 + extra);
         }
 
@@ -555,6 +731,11 @@ namespace
             }
             title.setBounds (top);
             r.removeFromTop (12);
+            if (eqCurve != nullptr)
+            {
+                eqCurve->setBounds (r.removeFromTop (120));
+                r.removeFromTop (10);
+            }
             if (delayTime.isVisible())
             {
                 auto row = r.removeFromTop (28);
@@ -569,6 +750,16 @@ namespace
             {
                 r.removeFromTop (6);
                 meter->setBounds (r.removeFromTop (28));
+            }
+            if (compMeter != nullptr)
+            {
+                r.removeFromTop (6);
+                compMeter->setBounds (r.removeFromTop (56));
+            }
+            if (riderMeter != nullptr)
+            {
+                r.removeFromTop (6);
+                riderMeter->setBounds (r.removeFromTop (28));
             }
             if (roomPlugin != nullptr)
             {
@@ -590,6 +781,9 @@ namespace
         juce::Slider delayTime;
         juce::ComboBox tempoNotes, presetBox;
         std::unique_ptr<ReductionMeter> meter;
+        std::unique_ptr<CompMeter> compMeter;
+        std::unique_ptr<RiderMeter> riderMeter;
+        std::unique_ptr<EqCurve> eqCurve;
         RoomReverbPlugin* roomPlugin = nullptr;
         juce::TextButton loadRoom, builtInRoom;
         juce::Label roomStatus;
@@ -628,19 +822,24 @@ bool applyPreset (te::Plugin& plugin, const juce::String& name)
 
 const std::vector<VocalChain>& vocalChains()
 {
+    // 1.32: built from the vocal EQ and the two-stage vocal compressor (new chains go at the end)
     static const std::vector<VocalChain> list {
         { "Lead vocal: warm worship",       "smooth and close, a church room behind it",
-          "Lead vocal: warm",            "Lead vocal: gentle", "Lead vocal: any voice",              -12.0f, -24.0f },
+          "Lead vocal: warm",              "Gentle (worship ballad)",            "Lead vocal: any voice", "Lead vocal: gentle",              -12.0f, -24.0f },
         { "Lead vocal: bright and modern",  "clear and up front, like a radio gospel single",
-          "Lead vocal: bright and airy", "Lead vocal: strong", "Lead vocal: bright (more control)",  -16.0f, -20.0f },
+          "Lead vocal: bright and airy",   "Radio gospel (strong and up front)", "Lead vocal: bright (more control)", "Lead vocal: every word clear",  -16.0f, -20.0f },
         { "Lead vocal: low voice (men)",    "less boom, more words",
-          "Low voice: less boom",        "Lead vocal: gentle", "Lead vocal: low voice (men)",        -13.0f, -26.0f },
+          "Low voice (men): less boom",    "Gentle (worship ballad)",            "Lead vocal: low voice (men)", "Lead vocal: gentle",        -13.0f, -26.0f },
         { "Lead vocal: high voice (women, children)", "clear top without harsh S",
-          "Lead vocal: clear",           "Lead vocal: gentle", "Lead vocal: high voice (women)",     -12.0f, -24.0f },
+          "High voice (women, children)",  "Gentle (worship ballad)",            "Lead vocal: high voice (women)", "Lead vocal: gentle",     -12.0f, -24.0f },
         { "Choir and backing vocals",       "soft, blended, further back in the room",
-          "Choir: warm and soft",        "Choir: glue",        "Choir and backing vocals",           -8.0f,  sendOffDb },
+          "Choir and backing: soft",       "Choir glue",                         "Choir and backing vocals", "Choir and backing",           -8.0f,  sendOffDb },
         { "Preaching and spoken word",      "every word clear, almost dry",
-          "Speech: clear",               "Speech: steady",     "Lead vocal: any voice",              -26.0f, sendOffDb },
+          "Spoken word: clear",            "Spoken word: steady",                "Lead vocal: any voice", "Preaching and spoken word",              -26.0f, sendOffDb },
+        { "Lead vocal: powerful singer",    "big notes held in, soft lines still heard",
+          "Lead vocal: clear",             "Powerful singer (big notes)",        "Lead vocal: any voice", "Lead vocal: every word clear",              -14.0f, -22.0f },
+        { "Recorded on a laptop microphone", "less boxy and thin, words brought forward",
+          "Laptop microphone: less boxy",  "Soft singer (bring it up)",          "Lead vocal: any voice", "Lead vocal: every word clear",              -14.0f, -26.0f },
     };
     return list;
 }
@@ -684,11 +883,13 @@ bool applyVocalChain (te::AudioTrack& track, int index)
     const auto& chain = vocalChains()[(size_t) index];
     removeVocalChain (track);
 
-    // EQ (cut the mud first), compressor (even it out), de-esser (after the compressor has brought the S up)
+    // 1.32: EQ (cut the mud first), de-esser (so the compressor does not react to the S),
+    // then the compressor last: its soft safety ceiling keeps the chain from clipping
     const std::pair<const char*, const char*> steps[] = {
-        { te::EqualiserPlugin::xmlTypeName,  chain.eq },
-        { te::CompressorPlugin::xmlTypeName, chain.compressor },
+        { VocalEqPlugin::xmlTypeName,        chain.eq },
         { DeEsserPlugin::xmlTypeName,        chain.deEsser },
+        { VocalRiderPlugin::xmlTypeName,     chain.rider },          // 1.35: every word at one level first
+        { VocalCompPlugin::xmlTypeName,      chain.compressor },
     };
     for (auto& [type, preset] : steps)
     {

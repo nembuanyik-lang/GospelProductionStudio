@@ -154,6 +154,11 @@ ChordPanel::ChordPanel (StudioEngine& e, TimelineView& t)
 {
     auto noFocus = [] (juce::Component& c) { c.setWantsKeyboardFocus (false); };
 
+    hideButton.setTooltip ("Fold the palette away to give the tracks the whole width. The Palette button on the Chords row opens it again");
+    hideButton.onClick = [this] { if (onHide) onHide(); };
+    noFocus (hideButton);
+    addAndMakeVisible (hideButton);
+
     // Display
     displayBox.addItemList ({ "Numbers and names", "Numbers only", "Names only" }, 1);
     displayBox.setSelectedItemIndex (StudioEngine::getSetting ("chordDisplay", 0), juce::dontSendNotification);
@@ -720,7 +725,7 @@ void ChordPanel::paint (juce::Graphics& g)
     g.setColour (gold);
     g.setFont (studioFont (12.5f));
     g.drawText ("Key of " + Theory::noteName (key.tonic, key.flats) + (key.minor ? " minor" : " major"),
-                titleArea, juce::Justification::centredRight);
+                titleArea.withTrimmedRight (60), juce::Justification::centredRight);
 
     g.setColour (textDim);
     g.setFont (studioFont (11.5f));
@@ -749,6 +754,7 @@ void ChordPanel::resized()
     auto area = getLocalBounds().reduced (12, 10);
 
     titleArea = area.removeFromTop (20);
+    hideButton.setBounds (titleArea.withLeft (titleArea.getRight() - 52).withSizeKeepingCentre (52, 22));
     area.removeFromTop (6);
     displayBox.setBounds (area.removeFromTop (28));
     area.removeFromTop (6);

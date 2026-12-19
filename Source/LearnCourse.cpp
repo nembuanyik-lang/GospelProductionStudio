@@ -735,6 +735,87 @@ namespace Learn
                     read ("Record: the microphone meter says Too quiet, Good level or Too loud. Aim for Good level before you record. Each marker has \"Record from here\" to sing a line again."),
                 } });
 
+                mod.lessons.push_back ({ "11.28", "Clear words: level rider, echo and better harmonies",
+                    "The last tools for a professional vocal: every word at one level, an echo that waits for the gaps, and harmonies that stay in the key.", 6, "practice:studio",
+                {
+                    read ("Choose a vocal chain again on your vocal track: it now has a Vocal level rider before the compressor. Play the song and open the rider: the bar goes green when it lifts a soft word, orange when it calms a strong one."),
+                    read ("Turn the reverb and Delay sends of the voice up a little (the Mixer). The shared Delay is now a Vocal echo: open it on the Delay track and try \"Worship ballad: dotted 1/8, soft\". Notice the echoes wait for the gaps between your lines (Ducking)."),
+                    read ("Harmonies: right-click your recording > Harmony and choir stacks. Choose \"Gospel trio: third above and third below\" with 1 singer and make them. Listen to a fast run: the harmony follows every step in the key, and the words are as clear as yours."),
+                    read ("Before you record: arm the track and sing your loudest line. If a red bar says \"Too loud\", turn the gain down on the microphone or sound card until it stays away."),
+                } });
+
+                mod.lessons.push_back ({ "11.27", "Fix the notes: the pitch editor",
+                    "Every note you sang on a grid. Correct the ones that are out of tune, keep the rest exactly as you sang them.", 7, "practice:studio",
+                {
+                    read ("Right-click your vocal recording > \"Fix the notes (pitch editor)...\". Wait a moment while the whole recording is studied."),
+                    read ("Each bar is one sung note; the white line is your voice. A bar between two rows is out of tune; the small number on it says by how many cents."),
+                    read ("Play the song (Space). When you hear a wrong note, double-click its bar: it moves to the nearest note of the key. Play again to hear it."),
+                    read ("Drag a bar up or down to choose the note yourself. Hold Alt while dragging for small steps (a few cents)."),
+                    read ("A shaky long note: select it and move \"Straighten\" to about 40 %. Too much sounds robotic; keep some life in it."),
+                    read ("For the whole song: set \"How much\" to 70 % and press \"Correct all to the key\". Keep \"Blue notes are OK\" ticked for gospel runs. Undo takes back your last change."),
+                } });
+
+                mod.lessons.push_back ({ "11.26", "Overdub: build a beat one sound at a time",
+                    "Like FL Studio and Ableton: the loop keeps going round and every pass is added on top of the last.", 5, "practice:studio",
+                {
+                    read ("Set Loop from bar to 1 and Loop length to 2 bars. Press R on the Drums track."),
+                    read ("Turn on \"Overdub\" (next to Loop length). Choose \"To 1/16 notes\" in \"Line up each layer\" so your hits land on the grid."),
+                    read ("Press Record. After the count-in, play only the kick (the lowest pads or keys) on beats 1 and 3. Keep the loop going."),
+                    read ("Next time round you hear your kick: add the snare on 2 and 4. Then the hi-hats on every eighth note. The display shows LAYER 1, 2, 3."),
+                    read ("Press Stop. Did one layer go wrong? Press Undo once: only the last layer comes off. Record again to play it again."),
+                    read ("Do the same on a keyboard track: the chords first, then a bass line, then a little melody on top."),
+                } });
+
+                mod.lessons.push_back ({ "11.25", "A professional vocal sound: EQ, two-stage compression, de-esser",
+                    "The new vocal tools do what an engineer does to a voice. Put them on your recording and learn what each control changes.", 6, "practice:studio",
+                {
+                    read ("Right-click your vocal track's name > Vocal chain. Choose \"Lead vocal: warm worship\" for a ballad like Here I Am to Worship, or \"Recorded on a laptop microphone\" if you sang into the laptop."),
+                    read ("Open the Vocal EQ (click its name in the track's effects). The gold curve shows the sound: the drop on the left is the Low cut (no rumble), the dip is Mud, the rise is Presence, the shelf on the right is Air. Play and move Presence up and down to hear your words come forward and go back."),
+                    read ("Open the Vocal compressor. Sing or play the song and watch the two bars: \"Catching peaks\" moves only on your loudest notes; \"Smoothing\" works gently all the time. A few dB on each is right."),
+                    read ("Turn Smoothing up to 8, then down to 2: your soft lines come forward or fall back, and the loud ones stay in place. Turn Warmth up to hear the voice get fuller and rounder; stop before it sounds rough."),
+                    read ("Open the De-esser and watch \"Turning the S down\": it moves on the S, SH and T sounds, not on your bright high notes."),
+                    read ("Compare: switch each effect Off and On while the song plays. Keep the settings you prefer; Undo takes back any change."),
+                } });
+
+                mod.lessons.push_back ({ "11.24", "Your own playing: make it flow, and a band around it",
+                    "Play the song on your MIDI keyboard, make it sound like a pianist with a pedal, then let the band join you.", 5, "practice:studio",
+                {
+                    read ("Record the chords of the verse on the Grand Piano track (R, then Record). When you stop, the app asks \"Make your playing flow?\": choose \"Pedal and connect\"."),
+                    read ("Listen: the chords now join smoothly, like a pianist holding the sustain pedal, and the last chord rings out. Right-click the recording to add or remove the pedal, or connect the notes, any time."),
+                    read ("Then it asks \"Find the chords you played?\": yes. Your chords appear on the Chord Track and in the palette. Correct any wrong one by clicking it."),
+                    read ("Press Band...: keep \"Leave out what I played myself\" ticked and press Make the band. The bass, drums, organ and the rest play around your piano instead of doubling it."),
+                    read ("More room: press Hide on the chord palette (or the Palette button on the Chords row). The tracks get the whole width."),
+                } });
+
+                mod.lessons.push_back ({ "11.23", "Duplicate tracks and work faster with the keys",
+                    "Try a second piano part with the same sound, give the strings the organ's effects, and move clips without the mouse.", 3, "practice:studio",
+                {
+                    read ("Right-click the piano track's name > \"Duplicate this track, empty\". A \"Piano (copy)\" appears below with the same sound and effects: record a second part on it."),
+                    read ("\"Duplicate this track (with its notes and recordings)\" copies the part too: change a few notes on the copy and compare the two with M and S."),
+                    read ("Right-click a track > \"Copy its sound and effects\", then right-click another > \"Paste the sound and effects of ...\". The second track keeps its notes but sounds like the first."),
+                    read ("Keys: select a clip and press the right arrow: it moves one grid step (Shift + arrow: one bar). Up and down arrows choose the track above or below. Home and End go to the start and end of the song. Ctrl+X cuts."),
+                } });
+
+                mod.lessons.push_back ({ "11.22", "Dynamics: softer verses, bigger choruses",
+                    "A song breathes: quieter in the verse, lifting in the chorus. Set it per section, and move several clips at once.", 4, "practice:studio",
+                {
+                    read ("Right-click Verse 1's label > \"Levels in this section...\". Pull the strings to the left (softer) and leave the piano at normal. Far left is silent. Play: the strings are softer only in that verse."),
+                    read ("For one track in every section: right-click its name > \"Levels per section...\". For example strings soft in the verses, louder in the choruses, silent in the bridge."),
+                    read ("The band too: right-click a section > \"The band in this section\" > Soft, Full, or Stops (you sing alone there). Press Make the band again to hear it."),
+                    read ("The fader in the Mixer still sets each track for the whole song; the section levels go up or down from there, and they move and copy with their sections."),
+                    read ("Several clips: Ctrl+click them (or Shift+drag a box), then drag one and they all move; Delete, Ctrl+C, Ctrl+V and Ctrl+D work on all of them. Ctrl+A selects every clip."),
+                } });
+
+                mod.lessons.push_back ({ "11.21", "Copy a verse, paste a chorus: working on bars",
+                    "Build Verse 2 and Chorus 2 in seconds instead of entering everything again.", 4, "practice:studio",
+                {
+                    read ("The Sections and Chords rows now stay at the top while you scroll down through the tracks, so you always see where you are in the song."),
+                    read ("Copy a whole section: right-click its label (Verse 1) > \"Copy this section to the end of the song\". The chords, the band, your notes, recordings and volume moves all come. Do the same with Chorus 1 and you have Verse, Chorus, Verse, Chorus."),
+                    read ("Or put it in a particular place: \"Copy this section after...\" > Chorus 1."),
+                    read ("Any bars: drag across the bar numbers (or an empty part of the tracks) to select them, shown in gold. Ctrl+C copies, Ctrl+V pastes at the playhead and moves the rest later, Ctrl+D duplicates, Delete empties them. Right-click inside the gold for more, like deleting the bars or pasting over others. Esc lets go."),
+                    read ("Only the chords: right-click a section > \"Copy the chords only\", then right-click another section > \"Paste the copied chords here\"."),
+                } });
+
                 mod.lessons.push_back ({ "11.20", "Tempo changes, folders, MIDI files and problem reports",
                     "Four tools of a professional studio: a song that speeds up or slows down, tidy folders of tracks, MIDI files to and from other musicians, and a report when something goes wrong.", 6, "practice:studio",
                 {

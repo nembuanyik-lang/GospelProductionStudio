@@ -57,6 +57,7 @@ namespace Mixing
         const char* eq;
         const char* compressor;
         const char* deEsser;
+        const char* rider;              // 1.35: the vocal level rider
         float reverbDb, delayDb;        // sends to the shared reverb and delay (sendOffDb = off)
     };
     const std::vector<VocalChain>& vocalChains();

@@ -84,8 +84,8 @@ namespace Harmony
     {
         static const std::vector<PartInfo> p {
             { "alto",    "Alto",           "The next chord note below the melody (close harmony)",             0xffe08fb0, 0.97f, -3.0f },
-            { "tenor",   "Tenor",          "The chord note below the alto",                                    0xff8fb0e0, 0.92f, -3.0f },
-            { "bass",    "Bass",           "The chord's bass note (follows slash chords), an octave or more below", 0xff7e8f60, 0.86f, -4.0f },
+            { "tenor",   "Tenor",          "The chord note below the alto",                                    0xff8fb0e0, 0.94f, -3.0f },
+            { "bass",    "Bass",           "The chord's bass note (follows slash chords), an octave or more below", 0xff7e8f60, 0.90f, -4.0f },
             { "soprano", "Soprano (above)", "The next chord note above the melody: use it when the lead sings low", 0xfff0c070, 1.03f, -4.0f },
             { "third_up",   "Third above", "Gospel thirds: a third above, moving with the melody in the key",  0xffd9b26f, 1.0f,  -4.0f },
             { "third_down", "Third below", "A third below, moving with the melody in the key",                0xffb07ee0, 0.97f, -3.0f },
@@ -368,8 +368,18 @@ namespace Harmony
     //==========================================================================
     //  Choosing the harmony notes
     //==========================================================================
-    int harmonyNote (int part, int m, const ChordSpan* chord, const Theory::Key& key, int previous)
+    int harmonyNote (int part, int m, const ChordSpan* chordIn, const Theory::Key& key, int previous)
     {
+        // 1.35: the parts sing the plain chord (root, third, fifth). A 9th or a 7th from a rich
+        // chord on the Chord Track made seconds and clusters between the voices that sounded off.
+        ChordSpan plain;
+        const ChordSpan* chord = chordIn;
+        if (chordIn != nullptr && ! chordIn->triad.empty())
+        {
+            plain = *chordIn;
+            plain.upper = chordIn->triad;
+            chord = &plain;
+        }
         const bool chordTone = chord != nullptr && contains (chord->upper, m);
         switch (part)
         {
@@ -654,6 +664,18 @@ namespace Harmony
             auto upper = e.chord;
             upper.bass = -1;
             span.upper = Theory::chordPitchClasses (upper, key);
+            {
+                // The plain chord: root, third, fifth (a sus chord keeps its 4th or 2nd)
+                const int rootPc = ((key.tonic + e.chord.root) % 12 + 12) % 12;
+                auto has = [&] (int iv) { return std::find (span.upper.begin(), span.upper.end(), (rootPc + iv) % 12) != span.upper.end(); };
+                const bool third = has (3) || has (4);
+                for (int iv : { 0, 3, 4, 6, 7, 8 })
+                    if (has (iv)) span.triad.push_back ((rootPc + iv) % 12);
+                if (! third)
+                    for (int iv : { 5, 2 })
+                        if (has (iv)) { span.triad.push_back ((rootPc + iv) % 12); break; }
+                if (span.triad.size() < 2) span.triad.clear();
+            }
             const auto rel = e.chord.bass >= 0 ? e.chord.bass : e.chord.root;
             span.bass = ((key.tonic + rel) % 12 + 12) % 12;
             info.context.chords.push_back (span);
@@ -703,55 +725,139 @@ namespace Harmony
         const auto& info = parts()[(size_t) part];
         const auto targets = planPart (part, melody, ctx, edits);
 
-        // The move for each note (in tune: from the middle of what was sung to the new note),
-        // and the moment it changes: in the gap between notes, just before the next word
+        // 1.35: the move follows the melody step by step. Inside one sung note (a run, a melisma)
+        // each step gets its own harmony note in the key, instead of one fixed move for the whole
+        // note (which put the harmony of a run on notes outside the key).
         const auto& notes = melody.notes;
-        std::vector<float> shift;
-        std::vector<double> boundary;      // boundary[i] = where note i's move ends and note i+1's begins
-        for (size_t i = 0; i < notes.size(); ++i)
+        struct Segment { double start, end; float shift, sung; };
+        std::vector<Segment> segs;
+        std::vector<double> boundary;      // boundary[k] = where segment k's move ends and segment k+1's begins
         {
-            shift.push_back ((float) targets[i] - notes[i].sung);
-            if (i + 1 < notes.size())
+            const auto& fp = melody.pitch;
+            auto frameOf = [&] (double t) { return (int) std::floor ((t - melody.firstFrameSec) / juce::jmax (1.0e-6, melody.frameSec)); };
+            auto timeOfFrame = [&] (int f) { return melody.firstFrameSec + f * melody.frameSec; };
+            auto medianOf = [&] (int a, int b)
             {
-                const auto gapMid = 0.5 * (notes[i].end + notes[i + 1].start);
-                boundary.push_back (juce::jmax (gapMid, notes[i + 1].start - 0.15));
+                std::vector<float> v;
+                for (int f = juce::jmax (0, a); f <= juce::jmin ((int) fp.size() - 1, b); ++f) if (fp[(size_t) f] > 0.0f) v.push_back (fp[(size_t) f]);
+                if (v.empty()) return 0.0f;
+                std::nth_element (v.begin(), v.begin() + (long) v.size() / 2, v.end());
+                return v[v.size() / 2];
+            };
+            int previous = 0;
+            for (size_t i = 0; i < notes.size(); ++i)
+            {
+                const auto& nt = notes[i];
+                const auto* chord = chordFor (ctx, nt);
+                const auto planned = targets[i];
+                const bool handMoved = edits.find (part, nt).has_value();
+                // Steps: the sung pitch moving to another note for 45 ms or more
+                std::vector<std::pair<int, int>> steps;     // frame ranges
+                const int f0 = juce::jmax (0, frameOf (nt.start)), f1 = juce::jmin ((int) fp.size() - 1, frameOf (nt.end));
+                if (! handMoved && f1 - f0 > 16)
+                {
+                    const int minRun = juce::jmax (4, (int) std::lround (0.045 / juce::jmax (1.0e-6, melody.frameSec)));
+                    int stepStart = f0;
+                    float centre = medianOf (f0, juce::jmin (f1, f0 + minRun));
+                    int candidate = -1;
+                    for (int f = f0; f <= f1; ++f)
+                    {
+                        const auto p = fp[(size_t) f];
+                        if (p <= 0.0f || centre <= 0.0f) { if (centre <= 0.0f && p > 0.0f) centre = p; continue; }
+                        if (std::abs (p - centre) > 0.6f)
+                        {
+                            if (candidate < 0) candidate = f;
+                            if (f - candidate + 1 >= minRun)
+                            {
+                                const auto newCentre = medianOf (candidate, f);
+                                if (std::abs (newCentre - centre) > 0.6f && candidate - stepStart >= minRun)
+                                {
+                                    steps.push_back ({ stepStart, candidate - 1 });
+                                    stepStart = candidate;
+                                }
+                                centre = newCentre;
+                                candidate = -1;
+                            }
+                        }
+                        else
+                            candidate = -1;
+                    }
+                    steps.push_back ({ stepStart, f1 });
+                }
+                if (steps.size() <= 1)
+                {
+                    // One steady note (or moved by hand): as planned for the whole note
+                    if (! segs.empty())
+                    {
+                        const auto gapMid = 0.5 * (segs.back().end + nt.start);
+                        boundary.push_back (juce::jmax (gapMid, nt.start - 0.15));
+                    }
+                    segs.push_back ({ nt.start, nt.end, (float) planned - nt.sung, nt.sung });
+                    previous = planned;
+                    continue;
+                }
+                for (size_t k = 0; k < steps.size(); ++k)
+                {
+                    const auto sung = medianOf (steps[k].first, steps[k].second);
+                    const auto from = k == 0 ? nt.start : timeOfFrame (steps[k].first);
+                    const auto to = k + 1 == steps.size() ? nt.end : timeOfFrame (steps[k + 1].first);
+                    if (sung <= 0.0f) continue;
+                    const int m = meantNote (sung, chord, ctx.key);
+                    const int t = harmonyNote (part, m, chord, ctx.key, previous);
+                    if (! segs.empty())
+                    {
+                        if (k == 0)
+                        {
+                            const auto gapMid = 0.5 * (segs.back().end + from);
+                            boundary.push_back (juce::jmax (gapMid, from - 0.15));
+                        }
+                        else
+                            boundary.push_back (from);
+                    }
+                    segs.push_back ({ from, to, (float) t - sung, sung });
+                    previous = t;
+                }
             }
         }
+        if (segs.empty())
+            return false;
         auto shiftAt = [&] (double t)
         {
             const auto it = std::upper_bound (boundary.begin(), boundary.end(), t);
             const auto i = (size_t) (it - boundary.begin());
-            float s = shift[i];
+            float s = segs[i].shift;
             constexpr double ramp = 0.012;          // a quick glide, like a singer moving note
             if (i < boundary.size() && boundary[i] - t < ramp)
-                s += (shift[i + 1] - s) * (float) (0.5 * (1.0 - (boundary[i] - t) / ramp));
+                s += (segs[i + 1].shift - s) * (float) (0.5 * (1.0 - (boundary[i] - t) / ramp));
             if (i > 0 && t - boundary[i - 1] < ramp)
-                s += (shift[i - 1] - s) * (float) (0.5 * (1.0 - (t - boundary[i - 1]) / ramp));
+                s += (segs[i - 1].shift - s) * (float) (0.5 * (1.0 - (t - boundary[i - 1]) / ramp));
             return s;
         };
-        // Breaths and "s" sounds between notes are a little softer in the harmonies
-        // (many voices on the same consonant sound messy)
+        // 1.35: between the sung notes (consonants, breaths) the harmony is the voice itself, not
+        // moved: a moved "s", "t" or "k" becomes mush and the words were lost. It is softer there
+        // (many voices on the same consonant sound messy). 1 = sung note (moved), 0 = consonant (as sung)
         auto voicedGain = [&] (double t)
         {
-            constexpr double ramp = 0.02;
+            constexpr double ramp = 0.015;
             double nearest = 1.0e9;
-            // the notes around 't' (notes are sorted)
             auto first = std::lower_bound (notes.begin(), notes.end(), t, [] (const Note& a, double v) { return a.end < v; });
             for (auto it = first == notes.begin() ? first : first - 1; it != notes.end() && it->start - t < 1.0; ++it)
             {
                 if (t >= it->start && t <= it->end) return 1.0f;
                 nearest = juce::jmin (nearest, t < it->start ? it->start - t : t - it->end);
             }
-            const auto f = (float) juce::jlimit (0.0, 1.0, nearest / ramp);
-            return 1.0f - 0.5f * f;        // -6 dB away from the notes
+            return 1.0f - (float) juce::jlimit (0.0, 1.0, nearest / ramp);
         };
+        constexpr float consonantLevel = 0.35f;     // about -9 dB
 
         const bool stereo = singers > 1;
         juce::AudioBuffer<float> out (stereo ? 2 : 1, n);
         out.clear();
 
         signalsmith::stretch::SignalsmithStretch<float> stretch (1234L + part);
-        stretch.configure (1, (int) std::lround (sr * 0.06), (int) std::lround (sr * 0.015));
+        // A shorter window keeps the start of each word crisp; the parts moved far down need the longer one
+        const bool farDown = part == 2 || part == 6 || part == 7;
+        stretch.configure (1, (int) std::lround (sr * (farDown ? 0.06 : 0.04)), (int) std::lround (sr * (farDown ? 0.015 : 0.01)));
         const int inLat = stretch.inputLatency();
         const int lat = inLat + stretch.outputLatency();
         const int total = n + lat;
@@ -762,9 +868,10 @@ namespace Harmony
         {
             juce::Random rng (part * 7919 + s * 104729 + 17);
             auto r1 = [&] { return rng.nextFloat() * 2.0f - 1.0f; };     // -1..1
-            const double delaySec = s == 0 ? r1() * looseness * 0.008 : r1() * looseness * 0.028;
-            const float detune = s == 0 ? r1() * looseness * 3.0f : (s % 2 == 1 ? 1.0f : -1.0f) * (4.0f + 6.0f * rng.nextFloat()) * (0.3f + looseness);
-            const float driftCents = (1.0f + 4.0f * looseness) * (s == 0 ? 0.5f : 1.0f);
+            // 1.35: smaller differences between the singers of a stack (they blurred the notes and words)
+            const double delaySec = s == 0 ? r1() * looseness * 0.006 : r1() * looseness * 0.016;
+            const float detune = s == 0 ? r1() * looseness * 2.0f : (s % 2 == 1 ? 1.0f : -1.0f) * (3.0f + 3.0f * rng.nextFloat()) * (0.3f + looseness);
+            const float driftCents = (1.0f + 2.5f * looseness) * (s == 0 ? 0.5f : 1.0f);
             const double driftHz = 0.12 + 0.2 * rng.nextFloat(), driftPhase = rng.nextFloat() * 6.2832;
             const float formant = info.formant * (s == 0 ? 1.0f : 1.0f + r1() * 0.035f);
             const float gain = s == 0 ? 1.0f : juce::Decibels::decibelsToGain (-1.0f - 2.0f * rng.nextFloat());
@@ -782,7 +889,7 @@ namespace Harmony
                 stretch.setTransposeSemitones (semis);
                 // The singer's own pitch, so the vowel colour is found at once (not after each pause)
                 const auto ni = (size_t) (std::upper_bound (boundary.begin(), boundary.end(), t) - boundary.begin());
-                stretch.setFormantBase ((float) (440.0 * std::pow (2.0, (notes[ni].sung - 69.0) / 12.0) / sr));
+                stretch.setFormantBase ((float) (440.0 * std::pow (2.0, (segs[juce::jmin (ni, segs.size() - 1)].sung - 69.0) / 12.0) / sr));
                 float* ip[1] = { padded.data() + pos };
                 float* op[1] = { voice.data() + pos };
                 stretch.process (ip, len, op, len);
@@ -806,7 +913,8 @@ namespace Harmony
                 if (o < 0 || o >= n) continue;
                 const double t = i / sr;
                 if (t - gt > 0.002) { g = voicedGain (t); gt = t; }       // every 2 ms is enough
-                const auto v = voice[(size_t) (i + lat)] * norm * g;
+                // Sung notes moved; consonants and breaths as sung, softer
+                const auto v = (voice[(size_t) (i + lat)] * g + mono[(size_t) i] * consonantLevel * (1.0f - g)) * norm;
                 L[o] += v * gl;
                 if (R != nullptr) R[o] += v * gr;
             }
@@ -1025,7 +1133,7 @@ namespace Harmony
                 };
                 addAndMakeVisible (presetBox);
 
-                const auto saved = juce::StringArray::fromTokens (c.state.getProperty ("gpsHarmonyParts", "alto tenor bass").toString(), " ", "");
+                const auto saved = juce::StringArray::fromTokens (c.state.getProperty ("gpsHarmonyParts", "third_up third_down").toString(), " ", "");
                 for (size_t k = 0; k < parts().size(); ++k)
                 {
                     auto t = std::make_unique<juce::ToggleButton> (parts()[k].name);
@@ -1047,9 +1155,9 @@ namespace Harmony
                     sl.onValueChange = [this] { changedSettings(); };
                     addAndMakeVisible (sl);
                 };
-                setup (singers, 1, 4, (int) c.state.getProperty ("gpsHarmonySingers", 2),
+                setup (singers, 1, 4, (int) c.state.getProperty ("gpsHarmonySingers", 1),
                        "How many singers in each part. More singers make a fuller choir (and take longer to make).");
-                setup (looseness, 0, 100, (int) c.state.getProperty ("gpsHarmonyLoose", 50),
+                setup (looseness, 0, 100, (int) c.state.getProperty ("gpsHarmonyLoose", 30),
                        "0 = tight, like one studio singer. 100 = loose, like a big live church choir (more timing and tuning differences).");
                 looseness.setTextValueSuffix (" %");
 

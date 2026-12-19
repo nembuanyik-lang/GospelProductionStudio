@@ -283,9 +283,14 @@ namespace Backing
         };
         auto isFull = [&] (double beat)
         {
-            if (! settings.followSections || sections.empty()) return true;
+            if (sections.empty()) return true;
             for (auto& s : sections)
-                if (beat >= s.start - eps && beat < s.end - eps) return isFullSection (s.name);
+                if (beat >= s.start - eps && beat < s.end - eps)
+                {
+                    if (s.band == 1) return false;           // you asked for soft here (1.29)
+                    if (s.band == 2) return true;            // ...or full
+                    return ! settings.followSections || isFullSection (s.name);
+                }
             return true;
         };
 
@@ -937,7 +942,9 @@ namespace Backing
             plain.followSections = settings.followSections;
             plain.sectionPlayers.clear();
             for (int p = 0; p < numPlayers; ++p) { plain.level[p] = Settings::normal; plain.players[p] = settings.players[p] && settings.level[p] == Settings::simple; }
-            auto plainParts = arrange (events, sections, key, bpb, plain);
+            auto plainSections = sections;              // the section strengths are applied once, below
+            for (auto& x : plainSections) x.band = 0;
+            auto plainParts = arrange (events, plainSections, key, bpb, plain);
             for (auto& pp : plainParts)
                 for (auto& pt : parts)
                     if (pt.player == pp.player) pt.notes = std::move (pp.notes);
@@ -948,7 +955,32 @@ namespace Backing
                     applyLevel (parts, events, key, p, settings.level[p], bpb);
         if (! settings.sectionPlayers.empty())
             applySections (parts, sections, settings.sectionPlayers);
+        applyBandStrength (parts, sections);
         return parts;
+    }
+
+    // 1.29: soft sections a little quieter, full ones a little stronger; where the band stops, it rests
+    void applyBandStrength (std::vector<Part>& parts, const std::vector<SectionSpan>& sections)
+    {
+        constexpr double e = 1.0e-6;
+        for (auto& sct : sections)
+        {
+            if (sct.band == 0) continue;
+            for (auto& pt : parts)
+            {
+                if (sct.band == 3)
+                {
+                    pt.notes.erase (std::remove_if (pt.notes.begin(), pt.notes.end(),
+                                                    [&] (const Note& n) { return n.start >= sct.start - e && n.start < sct.end - e; }), pt.notes.end());
+                    for (auto& n : pt.notes)            // a note held into the rest stops where it starts
+                        if (n.start < sct.start && n.start + n.length > sct.start + e) n.length = sct.start - n.start;
+                    continue;
+                }
+                for (auto& n : pt.notes)
+                    if (n.start >= sct.start - e && n.start < sct.end - e)
+                        n.velocity = juce::jlimit (20, 127, sct.band == 1 ? juce::roundToInt (n.velocity * 0.82f) : n.velocity + 8);
+            }
+        }
     }
 
     //==========================================================================
@@ -1216,6 +1248,7 @@ namespace Backing
         o->setProperty ("growth", growth);
         o->setProperty ("humanise", humanise);
         o->setProperty ("keepEdited", keepEdited);
+        o->setProperty ("aroundMe", aroundMe);
         o->setProperty ("lead", lead);
         o->setProperty ("leadSound", leadSound);
         o->setProperty ("leadIntro", leadIntro);
@@ -1247,6 +1280,7 @@ namespace Backing
         s.drumVariation = flag ("drumVariation", true);
         s.growth = flag ("growth", true);
         s.keepEdited = flag ("keepEdited", true);
+        s.aroundMe = flag ("aroundMe", true);
         s.lead = flag ("lead", false);
         s.leadSound = v["leadSound"].toString();
         s.leadIntro = flag ("leadIntro", true);
@@ -1435,7 +1469,8 @@ namespace Backing
             for (auto* c : arranger->getClips())
             {
                 const auto pos = c->getPosition();
-                out.push_back ({ edit.tempoSequence.toBeats (pos.getStart()).inBeats(), edit.tempoSequence.toBeats (pos.getEnd()).inBeats(), c->getName() });
+                out.push_back ({ edit.tempoSequence.toBeats (pos.getStart()).inBeats(), edit.tempoSequence.toBeats (pos.getEnd()).inBeats(), c->getName(),
+                                 juce::jlimit (0, 3, (int) c->state.getProperty ("gpsBand", 0)) });
             }
         std::sort (out.begin(), out.end(), [] (auto& a, auto& b) { return a.start < b.start; });
         return out;
@@ -1661,6 +1696,7 @@ namespace Backing
         static const juce::uint32 colours[] = { 0xff5b8def, 0xffd4a843, 0xffc9774a, 0xff8fc96b, 0xffe07a4f };
         juce::StringArray made, created, kept, newSounds;
         int ownClips = 0;
+        juce::StringArray leftToYou;
         for (auto& part : parts)
         {
             const int p = part.player;
@@ -1704,6 +1740,26 @@ namespace Backing
             {
                 kept.add (playerName (p));
                 continue;
+            }
+
+            // 1.31: you played this part yourself (a recording or notes of your own here): the band leaves it to you
+            if (settings.aroundMe && settings.onlyPlayer != p)
+            {
+                bool yours = false;
+                for (auto* c : clips)
+                {
+                    if (isBandClip (*c) || c->getName() == "Chords (from Chord Track)") continue;
+                    const auto b0 = ts.toBeats (c->getPosition().getStart()).inBeats(), b1 = ts.toBeats (c->getPosition().getEnd()).inBeats();
+                    if (b1 <= first || b0 >= last) continue;
+                    if (auto* mc = dynamic_cast<te::MidiClip*> (c)) yours = yours || mc->getSequence().getNumNotes() >= 8;   // a part, not a stray note or two
+                    else yours = true;
+                }
+                if (yours)
+                {
+                    for (auto* c : clips) if (isBandClip (*c)) c->removeFromParent();
+                    leftToYou.add (playerName (p));
+                    continue;
+                }
             }
 
             // Replace the band (and "Chords to notes") clips here; count the user's own clips in the way
@@ -1840,6 +1896,8 @@ namespace Backing
         if (! kept.isEmpty())
             report << " Kept the part" << (kept.size() > 1 ? "s" : "") << " you edited: " << kept.joinIntoString (", ")
                    << " (right-click it, \"Band: play it again\", to replace it).";
+        if (! leftToYou.isEmpty())
+            report << " Left to you (you played " << (leftToYou.size() > 1 ? "them" : "it") << "): " << leftToYou.joinIntoString (", ") << ".";
         if (ownClips > 0)
             report << " " << ownClips << " of your own clips are on those tracks at the same time: mute or delete them if they clash.";
         report << leadReport;
@@ -1993,6 +2051,9 @@ namespace Backing
                 drumToggle.setToggleState (saved.drumVariation, juce::dontSendNotification);
                 growthToggle.setToggleState (saved.growth, juce::dontSendNotification);
                 keepToggle.setToggleState (saved.keepEdited, juce::dontSendNotification);
+                aroundToggle.setToggleState (saved.aroundMe, juce::dontSendNotification);
+                aroundToggle.setTooltip ("If you played the piano (or any part) yourself on that track, the band does not play it too: it plays the rest around you");
+                addAndMakeVisible (aroundToggle);
                 for (auto* t : { &sectionsToggle, &fillsToggle, &endingToggle, &answerToggle, &drumToggle, &growthToggle, &keepToggle })
                     addAndMakeVisible (*t);
 
@@ -2088,6 +2149,7 @@ namespace Backing
                 s.drumVariation = drumToggle.getToggleState();
                 s.growth = growthToggle.getToggleState();
                 s.keepEdited = keepToggle.getToggleState();
+                s.aroundMe = aroundToggle.getToggleState();
                 s.sectionPlayers = sectionPlayers;
                 s.humanise = (float) humanise.getValue() / 100.0f;
                 s.lead = leadToggle.getToggleState();
@@ -2287,7 +2349,7 @@ namespace Backing
                 twoColumns (fillsToggle, &answerToggle);
                 twoColumns (drumToggle, &growthToggle);
                 twoColumns (sectionsToggle, &endingToggle);
-                keepToggle.setBounds (r.removeFromTop (24));
+                twoColumns (keepToggle, &aroundToggle);
                 r.removeFromTop (4);
                 row ("Humanise", humanise);
                 auto buttons = r.removeFromBottom (30);
@@ -2318,6 +2380,7 @@ namespace Backing
                                drumToggle { "Drum variety (crash, open hat, ghosts)" },
                                growthToggle { "The song grows (sparer first verse)" },
                                keepToggle { "Keep the band parts I have edited" },
+                               aroundToggle { "Leave out what I played myself" },
                                leadToggle { "Melody player (sax, flute...)" },
                                leadIntroToggle { "Plays the melody in the intro" },
                                leadAnswerToggle { "Answers between the sung lines" };

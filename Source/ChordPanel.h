@@ -80,6 +80,10 @@ private:
     // Header
     juce::ComboBox displayBox;
     juce::TextButton paletteTab { "Palette" }, progressionsTab { "Progressions" }, mineTab { "My Progressions" };
+public:
+    std::function<void()> onHide;                    // 1.31: the panel folds away; the Chords row's Palette button opens it again
+private:
+    juce::TextButton hideButton { "Hide" };
 
     // Palette
     juce::Viewport paletteViewport;

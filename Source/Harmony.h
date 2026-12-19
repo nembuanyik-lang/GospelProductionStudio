@@ -67,6 +67,7 @@ namespace Harmony
         double start = 0.0, end = 0.0;
         std::vector<int> upper;          // pitch classes for the upper voices
         int bass = 0;                    // pitch class of the bass note
+        std::vector<int> triad;          // 1.35: the plain chord (root, third, fifth) the parts sing; empty = upper
     };
 
     struct Context

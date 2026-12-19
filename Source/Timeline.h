@@ -5,6 +5,8 @@
 #include "ChordTrack.h"
 #include "Grooves.h"
 #include "SmoothScroll.h"
+#include "RangeEdit.h"
+#include "TrackTools.h"
 
 class TimelineView;
 
@@ -24,7 +26,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
-    enum class Drag { none, position, loopStart, loopEnd, loopMove, loopNew };
+    enum class Drag { none, position, loopStart, loopEnd, loopMove, loopNew, range };
     Drag drag = Drag::none;
     double dragStartBeat = 0.0, origLoopStart = 0.0, origLoopEnd = 0.0;
     bool isInLoopStrip (int y) const   { return y >= getHeight() / 2; }
@@ -32,6 +34,8 @@ private:
     // Tempo, time-signature and key-change tags along the top (1.27)
     struct Tag { juce::Rectangle<float> area; int kind = 0; double beat = 0.0; };      // kind: 0 tempo, 1 time signature, 2 key
     std::vector<Tag> tags;
+    int pendingTagKind = -1;            // a tag clicked: its window opens on mouse-up (1.28)
+    double pendingTagBeat = 0.0;
     void paintTempoTags (juce::Graphics&, te::Edit&);
     void showRulerMenu (double beat);
 
@@ -80,6 +84,10 @@ public:
     explicit TimelineLanes (TimelineView& o) : owner (o) { setWantsKeyboardFocus (true); }
 
     void paint (juce::Graphics&) override;
+    void paintContent (juce::Graphics&);
+    void paintRange (juce::Graphics&);
+    int paintPass = 0;                                   // 1: tracks only, 2: the fixed rows only (1.28)
+    bool laneInPass (int i) const;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -88,7 +96,10 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
-    enum class Drag { none, move, trimStart, trimEnd, fadeIn, fadeOut };
+    enum class Drag { none, move, trimStart, trimEnd, fadeIn, fadeOut, range, box };
+    std::vector<std::pair<te::Clip::Ptr, double>> groupStarts;     // a group being moved: each clip's start (1.29)
+    juce::Point<float> boxStart;
+    juce::Rectangle<float> boxArea;
 
     // Chord lane
     int  chordAt (juce::Point<int>, const std::vector<ChordTrack::Event>&) const;
@@ -143,6 +154,51 @@ public:
     double xToBeat (float x) const          { return scrollBeats + x / pxPerBeat; }
     double snap (double beat) const;
     double barStartAt (double beat) const;      // 1.27: bars follow time-signature changes
+    int fixedRowsHeight() const             { return getLaneY (firstTrackLane); }   // 1.28: Sections + Chords stay at the top
+
+    // A stretch of bars selected (1.28): drag across the bar numbers or an empty part of the tracks, or click a section
+    double rangeStart = -1.0, rangeEnd = -1.0;
+    bool hasRange() const                   { return rangeEnd > rangeStart + 1.0e-6; }
+    void setRange (double from, double to);
+    void setRangeFromDrag (double a, double b);     // whole bars from a to b
+    void clearRange();
+    void showRangeMenu (double beat);
+    void copyRange();
+    void clearRangeContents();
+    void deleteRangeBars();
+    void duplicateRange();
+    void pasteBarsAt (double beat, bool over);
+    void copySectionTo (te::Clip& section, double at);
+    void copySectionChords (te::Clip& section);
+    void pasteChordsAt (double at, double until);
+    void afterBigChange();
+    void showLevelsWindow (te::Clip* section, te::AudioTrack* track);   // 1.29: levels per section (one section, or one track)
+
+    // Several clips selected (1.29): Ctrl/Shift+click, Shift+drag a box, Ctrl+A
+    juce::Array<te::Clip::Ptr> extraSelection;
+    bool isClipSelected (const te::Clip*) const;
+    void toggleClipSelection (te::Clip*);
+    juce::Array<te::Clip::Ptr> selectedClips() const;
+    void selectAllClips();
+    void selectClipsIn (juce::Rectangle<float> areaInLanes);
+    juce::Array<te::Clip::Ptr> clipboardClips;
+    void remakeBandIfThere();                                          // the band, made again with its settings (if the song has one)
+    juce::String lastSectionMixSignature;
+    void nudgeSelectedClips (int direction, bool wholeBar);     // 1.30: arrow keys
+    void selectNeighbourTrack (int direction);
+    TrackTools::Sound soundClipboard;
+    // Played parts (1.31)
+    void afterRecording();
+    juce::Array<te::Clip::Ptr> playedPartsForChords();
+    void offerChordsFrom (juce::Array<te::Clip::Ptr>, std::function<void()> then);
+    bool watchingRecording = false, askedChordsForBand = false;
+    int ticksUntilRecordingCheck = 0;
+    juce::Array<juce::uint64> clipsBeforeRecording;                           // 1.30: a track's sound and effects, to paste on another
+    RangeEdit::Copied barsClipboard;
+    std::vector<RangeEdit::ChordCopy> chordsClipboard;
+    bool lastCopyWasBars = false;
+    int screenY (int lane) const;                   // a lane's top on screen (the fixed rows don't scroll)
+    int laneAtScreenY (int y) const;
     double beatsPerBarAt (double beat) const;
     int    barNumberAt (double beat) const;      // counted from 1
     double getBeatsPerBar() const;
@@ -220,6 +276,9 @@ public:
     std::vector<juce::ValueTree> selectedChords;
     std::function<void (const Theory::Chord*)> onChordSelected;
     std::function<void()> onTogglePalette, onSaveSelection, onChordsChanged;
+    void setPaletteShown (bool);                        // 1.31: the Palette button shows whether it is open
+    bool isPaletteShown() const             { return paletteShown; }
+    bool paletteShown = true;
 
     Theory::Key currentKey() const          { return getKey ? getKey() : Theory::Key(); }     // the song's key
     Theory::Key keyAt (double beat);                                                         // with key changes

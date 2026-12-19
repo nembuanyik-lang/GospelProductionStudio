@@ -150,16 +150,37 @@ namespace ChordDetect
     std::vector<BeatChroma> chromaFromNotes (const std::vector<std::tuple<int, double, double, int>>& notes, double firstBeat, int numBeats)
     {
         std::vector<BeatChroma> beats ((size_t) juce::jmax (0, numBeats));
+
+        // 1.31: a short note on its own (a passing note, a run in the right hand) says little about the chord;
+        // notes struck together, and long ones, say a lot
+        std::vector<float> weightOf (notes.size(), 1.0f);
+        {
+            std::vector<double> starts;
+            for (auto& n : notes) starts.push_back (std::get<1> (n));
+            std::vector<double> sorted = starts;
+            std::sort (sorted.begin(), sorted.end());
+            for (size_t i = 0; i < notes.size(); ++i)
+            {
+                const auto st = starts[i], len = std::get<2> (notes[i]);
+                const auto lo = std::lower_bound (sorted.begin(), sorted.end(), st - 0.08);
+                const auto hi = std::upper_bound (sorted.begin(), sorted.end(), st + 0.08);
+                const auto together = (int) (hi - lo) - 1;
+                if (together == 0 && len < 0.45) weightOf[i] = 0.35f;
+            }
+        }
+
         for (int b = 0; b < numBeats; ++b)
         {
             const double b0 = firstBeat + b, b1 = b0 + 1.0;
             int lowest = 200;
             float lowestWeight = 0.0f;
+            size_t index = 0;
             for (auto& [pitch, start, length, vel] : notes)
             {
+                const auto noteWeight = weightOf[index++];
                 const double overlap = juce::jmin (b1, start + length) - juce::jmax (b0, start);
                 if (overlap <= 0.0) continue;
-                const float w = (float) overlap * (0.3f + vel / 127.0f);
+                const float w = (float) overlap * (0.3f + vel / 127.0f) * noteWeight;
                 if (pitch < 48)
                 {
                     // Low notes are the bass line (like the audio, where the bass is measured on its own)
@@ -442,8 +463,24 @@ namespace ChordDetect
             {
                 job.midi = true;
                 const auto contentStart = mc->getContentBeatAtTime (pos.getStart()).inBeats();
+                // 1.31: with the sustain pedal down, a note sounds until the pedal lifts: count what is heard
+                std::vector<std::pair<double, bool>> pedal;
+                for (auto* e : mc->getSequence().getControllerEvents())
+                    if (e->getType() == 64) pedal.push_back ({ e->getBeatPosition().inBeats(), (e->getControllerValue() >> 7) >= 64 });
+                std::sort (pedal.begin(), pedal.end());
+                auto heardUntil = [&pedal] (double end)
+                {
+                    bool down = false;
+                    for (auto& [b, d] : pedal) { if (b > end) break; down = d; }
+                    if (! down) return end;
+                    for (auto& [b, d] : pedal) if (b > end && ! d) return juce::jmin (b, end + 8.0);
+                    return end;
+                };
                 for (auto* n : mc->getSequence().getNotes())
-                    job.notes.push_back ({ n->getNoteNumber(), startBeat + (n->getStartBeat().inBeats() - contentStart), n->getLengthBeats().inBeats(), n->getVelocity() });
+                {
+                    const auto s0 = n->getStartBeat().inBeats(), len = n->getLengthBeats().inBeats();
+                    job.notes.push_back ({ n->getNoteNumber(), startBeat + (s0 - contentStart), heardUntil (s0 + len) - s0, n->getVelocity() });
+                }
                 if (job.notes.empty()) { job.problem = "This clip has no notes."; return job; }
                 job.ok = true;
                 return job;

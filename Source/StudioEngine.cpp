@@ -17,6 +17,11 @@
 #include "MasterPlugin.h"
 #include "VocalTunePlugin.h"
 #include "DeEsserPlugin.h"
+#include "VocalEqPlugin.h"
+#include "VocalCompPlugin.h"
+#include "VocalDelayPlugin.h"
+#include "VocalRiderPlugin.h"
+#include "PitchEditor.h"
 #include "AnalyserPlugin.h"
 #include "Harmony.h"
 #include "TempoFollow.h"
@@ -87,6 +92,8 @@ struct StudioEngine::AuxCallback final : public juce::AudioIODeviceCallback
 
         if (numSamples > scratch.getNumSamples())
             return;
+
+        owner.overdub.audioTick();          // the clock for notes layered while the loop repeats
 
         // Voice memo recording from the first two inputs.
         if (numInputs > 0)
@@ -183,6 +190,10 @@ StudioEngine::StudioEngine()
     engine.getPluginManager().createBuiltInType<MasterPlugin>();
     engine.getPluginManager().createBuiltInType<VocalTunePlugin>();
     engine.getPluginManager().createBuiltInType<DeEsserPlugin>();
+    engine.getPluginManager().createBuiltInType<VocalEqPlugin>();
+    engine.getPluginManager().createBuiltInType<VocalCompPlugin>();
+    engine.getPluginManager().createBuiltInType<VocalDelayPlugin>();
+    engine.getPluginManager().createBuiltInType<VocalRiderPlugin>();
     engine.getPluginManager().createBuiltInType<RoomReverbPlugin>();
     engine.getPluginManager().createBuiltInType<AnalyserPlugin>();
 
@@ -218,6 +229,8 @@ StudioEngine::StudioEngine()
 StudioEngine::~StudioEngine()
 {
     alive->store (false);
+    overdub.stop();
+    PitchEditor::closeAll();
     tempoStretcher.reset();             // waits for a stretch in progress to stop
     PluginHost::closeManager();
     PluginHost::releaseScanner();
@@ -228,6 +241,9 @@ StudioEngine::~StudioEngine()
     for (auto& [device, client] : inputMeters)
         device->levelMeasurer.removeClient (*client);
     inputMeters.clear();
+    for (auto& [device, client] : warnMeters)
+        device->levelMeasurer.removeClient (*client);
+    warnMeters.clear();
 
     if (edit != nullptr)
         edit->getTransport().stop (false, true);
@@ -367,6 +383,8 @@ float StudioEngine::getCpuUsage() const { return engine.getDeviceManager().getCp
 //==============================================================================
 void StudioEngine::loadEdit (const juce::File& file)
 {
+    stopOverdub();
+    PitchEditor::closeAll();            // its clip belongs to the song being closed
     if (edit != nullptr && onEditAboutToChange)
         onEditAboutToChange();
 
@@ -1284,6 +1302,7 @@ void StudioEngine::togglePlay()
 {
     if (edit == nullptr) return;
     auto& t = edit->getTransport();
+    if (overdub.isActive()) { stopOverdub(); return; }
 
     if (t.isPlaying())
         t.stop (false, false);
@@ -1295,6 +1314,7 @@ void StudioEngine::stop()
 {
     if (edit == nullptr) return;
     auto& t = edit->getTransport();
+    if (overdub.isActive()) { stopOverdub(); return; }
 
     if (t.isPlaying() || t.isRecording())
     {
@@ -1316,6 +1336,10 @@ void StudioEngine::toggleRecord()
 {
     if (edit == nullptr) return;
     auto& t = edit->getTransport();
+
+    if (overdub.isActive()) { stopOverdub(); return; }
+    if (! t.isRecording() && isOverdubEnabled() && startOverdub())
+        return;
 
     if (t.isRecording())
     {
@@ -1347,10 +1371,84 @@ void StudioEngine::returnToStart()
 }
 
 bool StudioEngine::isPlaying() const   { return edit != nullptr && edit->getTransport().isPlaying(); }
-bool StudioEngine::isRecording() const { return edit != nullptr && edit->getTransport().isRecording(); }
+bool StudioEngine::isRecording() const { return edit != nullptr && (edit->getTransport().isRecording() || overdub.isActive()); }
+
+//==============================================================================
+//  Overdub (1.33)
+//==============================================================================
+void StudioEngine::setOverdubEnabled (bool on)     { setSetting ("overdub", on ? 1 : 0); }
+bool StudioEngine::isOverdubEnabled() const        { return getSetting ("overdub", 0) != 0; }
+void StudioEngine::setOverdubLineUp (int index)    { setSetting ("overdubLineUp", juce::jlimit (0, 2, index)); }
+int  StudioEngine::getOverdubLineUp() const        { return juce::jlimit (0, 2, getSetting ("overdubLineUp", 0)); }
+
+bool StudioEngine::startOverdub()
+{
+    auto* track = getArmedTrack();
+    auto say = [this] (const juce::String& m) { if (onOverdubMessage) onOverdubMessage (m); };
+
+    // Singing is recorded as takes, never layered
+    for (auto* t : te::getAudioTracks (*edit))
+        if (isAudioArmed (*t))
+        {
+            say ("Overdub layers keyboard and drum parts. \"" + t->getName() + "\" records your voice, so this records takes as usual.");
+            return false;
+        }
+    if (track == nullptr || ! isInstrumentTrack (*track))
+    {
+        say ("Overdub needs a keyboard or drum track to record on: press R on that track first. Recording as usual.");
+        return false;
+    }
+
+    auto& t = edit->getTransport();
+    // It layers inside the loop: switch the loop on (the gold band on the ruler)
+    if (t.getLoopRange().getLength().inSeconds() < 0.1)
+    {
+        const auto bar = getPosition().bar;
+        setLoopBars (bar, 4);
+    }
+    t.looping = true;
+
+    std::vector<juce::MidiKeyboardState*> keyboards;
+    for (auto& d : engine.getDeviceManager().getMidiInDevices())
+        if (d->getDeviceType() == te::InputDevice::physicalMidiDevice || d == onScreenDevice)
+            keyboards.push_back (&d->keyboardState);
+
+    if (! overdub.start (*edit, *track, keyboards, getOverdubLineUp()))
+        return false;
+
+    // Start a little before the loop for the count-in (as long as the count-in chosen)
+    const auto loop = t.getLoopRange();
+    double before = 0.0;
+    const auto beatSec = 60.0 / edit->tempoSequence.getTempoAt (loop.getStart()).getBpm();
+    const auto beatsPerBar = edit->tempoSequence.getTimeSigAt (loop.getStart()).numerator.get();
+    switch (getCountIn())
+    {
+        case 1: before = beatSec * beatsPerBar; break;
+        case 2: before = beatSec * beatsPerBar * 2; break;
+        case 3: before = beatSec; break;
+        case 4: before = beatSec * 2; break;
+        default: break;
+    }
+    t.setPosition (te::TimePosition::fromSeconds (juce::jmax (0.0, loop.getStart().inSeconds() - before)));
+    t.play (false);
+    return true;
+}
+
+void StudioEngine::stopOverdub()
+{
+    if (! overdub.isActive())
+        return;
+    if (edit != nullptr)
+        edit->getTransport().stop (false, false);
+    overdub.stop();
+    if (edit != nullptr)
+        save();
+}
 
 bool StudioEngine::isInCountIn() const
 {
+    if (edit != nullptr && overdub.isActive())
+        return edit->getTransport().getPosition() < edit->getTransport().getLoopRange().getStart();
     return edit != nullptr && edit->getTransport().isRecording()
            && edit->getTransport().getPosition() < te::TimePosition();
 }
@@ -1401,7 +1499,7 @@ StudioEngine::Position StudioEngine::getPosition() const
     const auto bb  = edit->tempoSequence.toBarsAndBeats (pos);
 
     p.seconds    = pos.inSeconds();
-    p.countIn    = p.seconds < 0.0;
+    p.countIn    = p.seconds < 0.0 || (overdub.isActive() && pos < edit->getTransport().getLoopRange().getStart());
     p.bar        = bb.bars + 1;
     p.beat       = bb.getWholeBeats() + 1;
     p.beatsInBar = bb.numerator > 0 ? bb.numerator
@@ -1506,12 +1604,21 @@ void StudioEngine::prepareAudioInputs()
             d->levelMeasurer.addClient (*client);
             inputMeters[d] = std::move (client);
         }
+        if (warnMeters.find (d) == warnMeters.end())
+        {
+            auto client = std::make_unique<te::LevelMeasurer::Client>();
+            d->levelMeasurer.addClient (*client);
+            warnMeters[d] = std::move (client);
+        }
     }
 
     // Forget meters of inputs that went away
     const auto current = dm.getWaveInputDevices();
     for (auto it = inputMeters.begin(); it != inputMeters.end();)
         if (std::find (current.begin(), current.end(), it->first) == current.end()) it = inputMeters.erase (it);
+        else ++it;
+    for (auto it = warnMeters.begin(); it != warnMeters.end();)
+        if (std::find (current.begin(), current.end(), it->first) == current.end()) it = warnMeters.erase (it);
         else ++it;
 }
 
@@ -1633,6 +1740,24 @@ float StudioEngine::getTrackInputLevel (te::AudioTrack& track)
     for (int ch = 0; ch < 2; ++ch)
         db = juce::jmax (db, it->second->getAndClearAudioLevel (ch).dB);
     return juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
+}
+
+float StudioEngine::takeArmedInputPeakDb()
+{
+    float db = -100.0f;
+    if (edit == nullptr)
+        return db;
+    for (auto* t : te::getAudioTracks (*edit))
+    {
+        if (! isAudioArmed (*t)) continue;
+        auto* d = getTrackInput (*t);
+        if (d == nullptr) continue;
+        auto it = warnMeters.find (d);
+        if (it == warnMeters.end()) continue;
+        for (int ch = 0; ch < 2; ++ch)
+            db = juce::jmax (db, it->second->getAndClearAudioLevel (ch).dB);
+    }
+    return db;
 }
 
 bool StudioEngine::areInputsMono() const

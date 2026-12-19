@@ -58,7 +58,9 @@ private:
     TransportButton recordButton { "Record (R)",             TransportButton::Icon::record,  StudioColours::bad };
     TransportButton loopButton   { "Loop (L)",               TransportButton::Icon::loop,    StudioColours::gold };
     juce::TextButton punchButton { "Punch" };
-    juce::TextButton writeButton { "Write" };         // record automation (Step 13)
+    juce::TextButton writeButton { "Write" };
+    juce::TextButton overdubButton { "Overdub" };     // layer each pass round the loop (1.33)
+    juce::ComboBox lineUpBox;         // record automation (Step 13)
 
     // Song musical settings
     juce::Slider     tempoSlider { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
@@ -110,6 +112,11 @@ private:
     StudioEngine::Position lastPosition;
     bool lastPlaying = false, lastRecording = false;
     int lastTakes = -1;
+    int lastPass = 0;
+    // 1.35: the microphone too loud (clipping) or very quiet while recording
+    juce::String inputWarning;
+    juce::uint32 inputWarningUntil = 0, quietSinceMs = 0;
+    float loudestThisTake = -100.0f;
     int autosaveTicks = 0;
 
     // Layout areas used in paint()

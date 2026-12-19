@@ -2,6 +2,7 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 #include "MemoRecorder.h"
+#include "Overdub.h"
 #include "Song.h"
 #include "PluginHost.h"
 #include "Patterns.h"
@@ -88,6 +89,16 @@ public:
     void stop();
     void toggleRecord();
     void returnToStart();
+
+    // Overdub (1.33): with it on, Record on a keyboard or drum track layers each pass
+    // round the loop on top of the last, heard straight away. Audio tracks record takes as usual.
+    void setOverdubEnabled (bool);
+    bool isOverdubEnabled() const;
+    void setOverdubLineUp (int index);                       // Overdub::lineUpNames()
+    int  getOverdubLineUp() const;
+    bool isOverdubbing() const                               { return overdub.isActive(); }
+    int  getOverdubPass() const                              { return overdub.getPass(); }
+    std::function<void (const juce::String&)> onOverdubMessage;   // why it recorded normally instead
     bool isPlaying() const;
     bool isRecording() const;
     bool isInCountIn() const;
@@ -172,6 +183,8 @@ public:
     static bool looksLikeLaptopSpeakers (const juce::String& inputName, const juce::String& outputName);
     void setAudioArmed (te::AudioTrack&, bool);
     float getTrackInputLevel (te::AudioTrack&);                         // 0..1, for the header meter
+    // 1.35: the loudest the armed microphones have been since the last call (dB; -100 = nothing armed)
+    float takeArmedInputPeakDb();
     bool areInputsMono() const;
     void setInputsMono (bool);
     std::vector<std::pair<juce::String, te::InputDevice::MonitorMode>> monitorsBeforeCheck;
@@ -190,6 +203,7 @@ private:
     void prepareAudioInputs();
     te::InputDeviceInstance* findInstance (te::InputDevice&) const;
     std::map<te::WaveInputDevice*, std::unique_ptr<te::LevelMeasurer::Client>> inputMeters;
+    std::map<te::WaveInputDevice*, std::unique_ptr<te::LevelMeasurer::Client>> warnMeters;   // for the too-loud warning
     double recordStartSeconds = 0.0;
     void loadEdit (const juce::File& file);
     void prepareKeysTrack();
@@ -213,6 +227,9 @@ private:
     juce::File scratchFile;
 
     MemoRecorder memo;
+    Overdub overdub;
+    bool startOverdub();
+    void stopOverdub();
     std::unique_ptr<AuxCallback> aux;
 
     juce::MidiKeyboardState displayKeyboard;

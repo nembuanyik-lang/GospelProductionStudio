@@ -63,6 +63,7 @@ namespace Backing
         juce::String sound[numPlayers];                 // an instrument id for the player's track; empty: keep its sound
         std::map<juce::String, juce::String> sectionPlayers;   // section name -> "10111": who plays there (missing: everyone)
         bool keepEdited = true;                         // never replace a band part you have edited
+        bool aroundMe = true;                           // 1.31: leave out a player whose track holds a part you played yourself
         int onlyPlayer = -1;                            // >= 0: remake only this player (the others are left as they are)
 
         // The melody player (1.25): a sax, flute or violin in the intro and between the sung lines
@@ -77,7 +78,8 @@ namespace Backing
 
     struct Note { int pitch = 60; double start = 0.0, length = 1.0; int velocity = 90; };     // song beats
     struct Part { int player = 0; std::vector<Note> notes; };
-    struct SectionSpan { double start = 0.0, end = 0.0; juce::String name; };
+    struct SectionSpan { double start = 0.0, end = 0.0; juce::String name; int band = 0; };    // band (1.29): 0 automatic, 1 soft, 2 full, 3 stops
+    void applyBandStrength (std::vector<Part>&, const std::vector<SectionSpan>&);
 
     // Pure: the parts for these chords and sections (beats). Used by the tests too.
     std::vector<Part> arrange (const std::vector<ChordTrack::Event>&, const std::vector<SectionSpan>&,
