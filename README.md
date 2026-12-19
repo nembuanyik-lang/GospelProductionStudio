@@ -70,6 +70,34 @@ Built along the way, outside the plan: the drum grid, My Sounds and loops that f
 
 ---
 
+## Studio Remote as an installable app test (1.45.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Open http://<laptop>:8765/manifest.json, /icon-192.png, /icon-512.png, /icon-maskable-512.png and /sw.js in a browser | Each opens with the right type; the manifest has id, start_url, scope, display standalone and the three icons |
+| 2 | Phone: set the Chrome flag for the address (Remote > "Install on the phone..."), relaunch, open the remote | Chrome's menu shows "Install app"; the page's "Install the app" button (Songs tab) installs it |
+| 3 | Open the installed Studio Remote from the phone's home screen | It opens in its own window (no address bar), already paired; Play, Stop, Record, sections, mixer and words work |
+| 4 | Close the Studio on the laptop, open the installed app | "The Studio is not reachable" shows with Try again; after starting the Studio, Try again connects |
+| 5 | Phone without the flag: open the remote, tap "Install the app" | The steps show, with the exact address and a Copy button |
+| 6 | Restart the laptop and the Studio on the same hotspot | The address and port are the same as before; the installed app still connects |
+| 7 | Psalmist's Studio remote (More > Studio remote) | Still connects and works exactly as before |
+
+---
+
+## Opened from Psalmist test (1.44.0)
+
+Needs Psalmist v194. First on the laptop: Remote (top right), turn it on. Same Wi-Fi.
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | In Psalmist: More > Studio remote, type the address and code, Connect | Psalmist connects directly, or (when Chrome blocks it) opens the Studio's phone page, already paired, on Songs |
+| 2 | Look at Connections on the laptop | The pairing line says "opened from Psalmist" |
+| 3 | On the Studio page: Play, Stop, sections, faders, "Send from Psalmist", "Get the finished song" | All work as on the Studio's own page |
+| 4 | Tap "< Psalmist" at the top | Psalmist opens again |
+| 5 | Scan the laptop's QR code with the camera instead | The Studio page opens without the "< Psalmist" button |
+
+---
+
 ## Connections log test (1.43.0)
 
 | # | Test | Pass when |
