@@ -4,7 +4,7 @@
 # =============================================================================
 cmake_minimum_required(VERSION 3.22)
 
-project(GospelProductionStudio VERSION 1.45.0 LANGUAGES C CXX)
+project(GospelProductionStudio VERSION 1.50.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -73,9 +73,12 @@ target_sources(GospelProductionStudio PRIVATE
     Source/StudioEngine.cpp
     Source/StudioPage.cpp
     Source/Timeline.cpp
+    Source/TimelineRuler.cpp
     Source/Updater.cpp
     Source/Theory.cpp
     Source/ChordTrack.cpp
+    Source/ChordPlayer.cpp
+    Source/SongHealth.cpp
     Source/ChordPanel.cpp
     Source/PianoRoll.cpp
     Source/RollTools.cpp

@@ -70,6 +70,80 @@ Built along the way, outside the plan: the drum grid, My Sounds and loops that f
 
 ---
 
+## Settings menu and a clearer mixer test (1.50.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Look at the top bar | Song Library, Studio, Engine & Devices on the left; Remote, Learn, Help, Sounds and Settings on the right |
+| 2 | Press Settings | A menu: Audio & MIDI Setup, Plugins, Engine & Devices, Check for updates; each opens what it says |
+| 3 | Learn lesson 1.2 (Audio Setup) | The lesson points at the Settings button |
+| 4 | Open the Mixer | Each fader has a dB scale beside it (+6, 0, -6, -12, -24, -48) that matches the fader's dB number |
+| 5 | Long track names (for example "Brass Section (stabs)") | The whole name shows, in smaller letters if needed |
+| 6 | Play loudly | The meters are wider; the red light on top and the peak line still work |
+
+---
+
+## Readable short chords and a tidy ruler test (1.49.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Put half-bar and one-beat chords such as C7(b9), F#m7b5, Ebmaj9 on the Chord Track | Each block shows its chord, smaller or on two lines when short (root above, the rest below), never cut off with "..." |
+| 2 | Rest the mouse on a short chord | A tip shows its full name and number, and how many beats it lasts |
+| 3 | Add a tempo change and a time-signature change at bar 1 and half a bar later, and a marker | The bar numbers, the tags and the markers sit in separate rows; no tag covers another or a bar number |
+| 4 | Drag the loop in the lower row of the ruler; click a tag | The loop moves; the tag opens as before |
+
+---
+
+## Missing sounds and the computer's load test (1.48.0)
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Move a song's SFZ sound file (or a recording) to another folder, then open the song | After the sounds load, "Something in this song is missing" lists each track and what is missing, in plain words |
+| 2 | Press "Find the files..." and choose the folder you moved them to | The files are found and put back; the tracks play again; "Nothing is missing now" |
+| 3 | A sound that is not downloaded | The message offers "Open Sounds" |
+| 4 | Look at a track whose sound file is missing | Its line under the name is red |
+| 5 | Play a song | The position box shows "Load NN%" at the bottom right: green, orange from 50 %, red from 80 % |
+| 6 | Make the computer too busy (many heavy tracks, small buffer) | A red line at the top says the sound crackled and what to do (Freeze, or a bigger buffer in Audio Setup) |
+| 7 | Help > search "missing" | Explains the check and Find the files |
+
+---
+
+## More room for the tracks, more shortcuts test (1.47.0)
+
+On the 1366x768 laptop, open a song with many tracks.
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Look at the Studio | One line for the song title; one transport row (the metronome button is beside Loop); no click/loop row; the tracks start higher than before |
+| 2 | Press "Click & loop" above the tracks | The click sound, volume, count-in, loop bars and layers row appears; press again and it folds away; it stays as you left it next time |
+| 3 | Press "Rows" (or Shift+Up / Shift+Down) | Tracks are Small (name and buttons only), Medium or Large; Small shows about twice as many tracks |
+| 4 | Press + and - | The view zooms in and out |
+| 5 | Select a track, press Shift+M, then Shift+S | The track mutes (M lights), then solos; press again to undo each |
+| 6 | Press Ctrl+S | The song line says "Saved" for a moment |
+| 7 | Open the chord palette | It is narrower than before; the tracks keep more width |
+| 8 | Help > "What are the keyboard shortcuts?" | Every shortcut is listed |
+
+---
+
+## Play the Chord Track, the obedient Band, the sound that connects (1.46.0)
+
+A song in E at 72 BPM, 4/4, with an Intro. On the Chord Track: E, B, F#m, E, B, A (1, 5, 2m, 1, 5, 4), half a bar each. A track with the Clean Electric Guitar.
+
+| # | Test | Pass when |
+|---|------|-----------|
+| 1 | Right-click the guitar track > Play the Chord Track > Worship picking | A clip "Chords: Worship picking (Here I Am to Worship)" appears on that track; the guitar keeps its sound |
+| 2 | Play it | A low bass note starts each chord, then the strings one by one, ringing over each other; no short "tick tick"; the last chord fades on |
+| 3 | Change F#m to C#m on the Chord Track | Within a second the guitar plays C#m there |
+| 4 | Try Held chords on a piano track, Bass roots on a bass track, Soft strum on the guitar | Each plays exactly your chords; chords join with no gap |
+| 5 | Ctrl+Z | The "Chords:" clip goes; your own clips stay |
+| 6 | New song, Band... | No player is ticked; Make the band is greyed until you tick one; lighter sections, fills, ending, answers, drum variety and growth are off |
+| 7 | Tick only Guitar, Make the band (your guitar track is empty) | The band plays on your guitar track with your electric guitar sound (not the style's), picking with a bass note on each chord, also in the Intro |
+| 8 | Put a few notes of your own on the guitar track, Make the band again | Your notes stay; the band plays on a new track "Guitar (band)" with the same sound |
+| 9 | Worship ballad with Piano: play the last chord | Chords join with no gap; the last chord fades on instead of stopping dead |
+| 10 | Praise (mid tempo) | The guitar's short "chicks" are still short |
+
+---
+
 ## Studio Remote as an installable app test (1.45.0)
 
 | # | Test | Pass when |
