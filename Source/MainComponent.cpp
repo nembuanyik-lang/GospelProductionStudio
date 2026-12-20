@@ -37,13 +37,13 @@ MainComponent::MainComponent()
 
     setupButton.setWantsKeyboardFocus (false);
     setupButton.onClick = [this] { showAudioSettings(); };
-    addAndMakeVisible (setupButton);
+    addChildComponent (setupButton);            // 1.50: in the Settings menu
 
     // ---- Updates ------------------------------------------------------------
     updatesButton.setWantsKeyboardFocus (false);
     updatesButton.setTooltip ("Check GitHub for a newer version (" + Updater::describeCurrent() + ")");
     updatesButton.onClick = [this] { checkForUpdates (true); };
-    addAndMakeVisible (updatesButton);
+    addChildComponent (updatesButton);          // 1.50: in the Settings menu
 
     soundsButton.setWantsKeyboardFocus (false);
     soundsButton.setTooltip ("Download piano, bass and drum sounds (once)");
@@ -63,7 +63,11 @@ MainComponent::MainComponent()
         studio.onEditAboutToChange = [this, previous] { panel.reset(); if (previous) previous(); };
     }
     studioPage.onShowPage            = [this] (const juce::String& t, std::unique_ptr<juce::Component> c) { openPanel (t, std::move (c)); };
-    addAndMakeVisible (pluginsButton);
+    addChildComponent (pluginsButton);          // 1.50: in the Settings menu
+    settingsButton.setWantsKeyboardFocus (false);
+    settingsButton.setTooltip ("Audio & MIDI setup, plugins and updates");
+    settingsButton.onClick = [this] { showSettingsMenu(); };
+    addAndMakeVisible (settingsButton);
 
     // Learn: the step-by-step course
     learnButton.setWantsKeyboardFocus (false);
@@ -104,6 +108,7 @@ MainComponent::MainComponent()
     updatesButton.setComponentID ("btn.updates");
     soundsButton.setComponentID ("btn.sounds");
     pluginsButton.setComponentID ("btn.plugins");
+    settingsButton.setComponentID ("btn.settings");
     helpButton.setComponentID ("btn.help");
     learnButton.setComponentID ("btn.learn");
     remoteButton.setComponentID ("btn.remote");
@@ -256,6 +261,11 @@ MainComponent::~MainComponent()
     panel.reset();
     InstrumentPanel::closeAll();
     libraryPage.flush();
+    // 1.50: save now, while the song library is still here, then let go of the hooks that use it
+    //       (the engine saves once more as it closes, after the library is gone)
+    studio.save();
+    studio.onSaved = nullptr;
+    Psalmist::beforeExport = nullptr;
 }
 
 //==============================================================================
@@ -847,13 +857,10 @@ void MainComponent::resized()
     auto headerInner = headerArea.reduced (compactLayout ? 16 : 24, compactLayout ? 9 : 20);
     setupButton.setButtonText (compactLayout ? "Audio Setup" : "Audio & MIDI Setup");
     soundsButton.setButtonText (compactLayout ? "Sounds" : "Sound Library");
-    setupButton.setBounds (headerInner.removeFromRight (compactLayout ? 120 : 180));
-    headerInner.removeFromRight (8);
-    updatesButton.setBounds (headerInner.removeFromRight (compactLayout ? 90 : 100));
+    // 1.50: fewer buttons: Audio Setup, Plugins and Updates are in the Settings menu
+    settingsButton.setBounds (headerInner.removeFromRight (compactLayout ? 96 : 120));
     headerInner.removeFromRight (8);
     soundsButton.setBounds (headerInner.removeFromRight (compactLayout ? 90 : 140));
-    headerInner.removeFromRight (8);
-    pluginsButton.setBounds (headerInner.removeFromRight (compactLayout ? 80 : 100));
     headerInner.removeFromRight (8);
     helpButton.setBounds (headerInner.removeFromRight (compactLayout ? 64 : 80));
     headerInner.removeFromRight (8);
@@ -918,4 +925,25 @@ void MainComponent::resized()
     panicButton.setBounds (inner.removeFromBottom (38));
     inner.removeFromBottom (10);
     toneButton.setBounds (inner.removeFromBottom (38));
+}
+
+
+// 1.50: Audio & MIDI setup, plugins and updates, in one place
+void MainComponent::showSettingsMenu()
+{
+    juce::PopupMenu m;
+    m.addItem (1, "Audio & MIDI Setup...  (speakers, microphone, interface, buffer)");
+    m.addItem (2, "Plugins...  (VST3 instruments and effects on this computer)");
+    m.addItem (3, "Engine & Devices  (levels, keyboard, test tone)");
+    m.addSeparator();
+    m.addItem (4, "Check for updates...  (" + Updater::describeCurrent() + ")");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&settingsButton),
+                     [safe = juce::Component::SafePointer<MainComponent> (this)] (int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        if (r == 1) safe->setupButton.triggerClick();
+        if (r == 2) safe->pluginsButton.triggerClick();
+        if (r == 3) safe->engineTab.triggerClick();
+        if (r == 4) safe->updatesButton.triggerClick();
+    });
 }

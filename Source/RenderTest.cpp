@@ -17,6 +17,8 @@
 #include "Timing.h"
 #include "Harmony.h"
 #include "Backing.h"
+#include "ChordPlayer.h"
+#include "SongHealth.h"
 #include "GuitarPlugin.h"
 #include "Percussion.h"
 #include "ChordDetect.h"
@@ -3208,7 +3210,7 @@ namespace RenderTest
                     {
                         ok = ok && ! p.notes.empty();
                         for (auto& n : p.notes)
-                            ok = ok && n.start >= 0.0 && n.start < 6 * bpb && n.length > 0.0 && n.start + n.length <= 6 * bpb + 0.05;
+                            ok = ok && n.start >= 0.0 && n.start < 6 * bpb && n.length > 0.0 && n.start + n.length <= 6 * bpb + 2.05;   // 1.46: the last chord fades on up to 2 beats
                     }
                     if (! ok) { ++bad; std::cout << "  " << st.name << ": FAILED" << std::endl; }
                 }
@@ -5933,6 +5935,405 @@ namespace RenderTest
                           << " dB); the guide vocal the lead (" << juce::roundToInt (leadInGuide) << " dB) and not the alto (" << juce::roundToInt (altoInGuide) << " dB)"
                           << (ok2 ? "  ok" : "  FAILED") << std::endl;
             }
+        }
+
+        //======================================================================
+        //  1.46: the guitar on its own picks like a worship guitarist (Here I Am to Worship's intro)
+        //======================================================================
+        void soloGuitarTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "guitar on its own:" << std::endl;
+            auto chordOf = [] (int root, const char* q) { Theory::Chord c; c.root = root; c.quality = q; return c; };
+            int ballad = 0;
+            for (int i = 0; i < (int) Backing::styles().size(); ++i)
+                if (juce::String (Backing::styles()[(size_t) i].name) == "Worship ballad") ballad = i;
+            const Theory::Key keyE { 4, false };
+            auto names = [] (int n) { static const char* nm[] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" }; return juce::String (nm[n % 12]) + juce::String (n / 12 - 1); };
+
+            // 1. The user's intro: E, B, F#m (1, 5, 2m), half a bar each, 72 BPM, only the guitar
+            {
+                std::vector<ChordTrack::Event> events;
+                auto add = [&] (Theory::Chord c, double start, double len) { ChordTrack::Event e; e.chord = c; e.start = start; e.length = len; events.push_back (e); };
+                const int roots[] = { 0, 7, 2, 0, 7, 5 };
+                const char* q[] = { "", "", "m", "", "", "" };
+                for (int i = 0; i < 6; ++i) add (chordOf (roots[i], q[i]), i * 2.0, 2.0);
+                std::vector<Backing::SectionSpan> spans { { 0, 12, "Intro" } };
+                Backing::Settings set; set.style = ballad;
+                for (int pl = 0; pl < Backing::numPlayers; ++pl) set.players[pl] = pl == 3;
+                set.ending = false;
+                const auto parts = Backing::arrange (events, spans, keyE, 4.0, set);
+                const Backing::Part* g = nullptr;
+                for (auto& pt : parts) if (pt.player == 3) g = &pt;
+                bool bassOk = g != nullptr, ringOk = true, rangeOk = true, droneOk = true, eighthsOk = true;
+                int count = 0; double meanLen = 0;
+                juce::String line;
+                const int bassPcs[] = { 4, 11, 6, 4, 11, 9 };
+                if (g != nullptr)
+                    for (int ci = 0; ci < 6; ++ci)
+                    {
+                        std::vector<Backing::Note> in;
+                        for (auto& n : g->notes) if (n.start >= ci * 2.0 - 0.1 && n.start < ci * 2.0 + 1.9) in.push_back (n);
+                        std::sort (in.begin(), in.end(), [] (auto& x, auto& y) { return x.start < y.start; });
+                        if (in.size() != 4) eighthsOk = false;
+                        if (in.empty() || in.front().pitch > 52 || in.front().pitch % 12 != bassPcs[ci]) bassOk = false;
+                        bool hasDrone = false;
+                        for (size_t k = 0; k < in.size(); ++k)
+                        {
+                            ++count; meanLen += in[k].length;
+                            if (in[k].start + in[k].length < ci * 2.0 + 1.7) ringOk = false;          // rings to the chord change
+                            if (k > 0 && (in[k].pitch < 57 || in[k].pitch > 71)) rangeOk = false;
+                            if (k > 0 && (in[k].pitch % 12 == 4 || in[k].pitch % 12 == 11)) hasDrone = true;
+                        }
+                        droneOk = droneOk && hasDrone;
+                        if (ci < 3) { line << " |"; for (auto& n : in) line << " " << names (n.pitch); }
+                    }
+                if (count > 0) meanLen /= count;
+                const bool ok = g != nullptr && bassOk && ringOk && rangeOk && droneOk && eighthsOk;
+                std::cout << "  E B F#m, half a bar each, guitar alone:" << line << " (notes ring " << juce::String (meanLen, 2)
+                          << " beats on average; a bass note starts each chord, E or B ringing over every chord)" << (ok ? "  ok" : "  FAILED") << std::endl;
+                if (! ok) std::cout << "    bass " << (int) bassOk << " ring " << (int) ringOk << " range " << (int) rangeOk << " drone " << (int) droneOk << " eighths " << (int) eighthsOk << std::endl;
+
+                // 2. With the piano, the guitar keeps its high picked line above it (the full band is unchanged)
+                set.players[1] = true;
+                const auto withPiano = Backing::arrange (events, spans, keyE, 4.0, set);
+                bool high = false;
+                for (auto& pt : withPiano) if (pt.player == 3) for (auto& n : pt.notes) high = high || n.pitch > 72;
+                std::cout << "  with the piano the guitar stays above it as before" << (high ? "  ok" : "  FAILED") << std::endl;
+
+                // 3. Heard: rendered at 72 BPM (the helper plays at 90, so the beats are stretched), the guitar
+                //    sounds full: at any moment several strings ring together, and the low bass is there
+                if (g != nullptr)
+                {
+                    const auto out = folder.getChildFile ("guitar_alone_intro.wav");
+                    const double stretch = 90.0 / 72.0;
+                    render (engine, out, GuitarPlugin::xmlTypeName, [] (te::Plugin&) {},
+                            [&] (te::MidiList& seq)
+                            {
+                                for (auto& n : g->notes)
+                                    seq.addNote (n.pitch, te::BeatPosition::fromBeats (n.start * stretch), te::BeatDuration::fromBeats (n.length * stretch), n.velocity, 0, nullptr);
+                            }, 12.0 * 60.0 / 72.0 + 2.0);
+                    juce::AudioFormatManager fm; fm.registerBasicFormats();
+                    std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (out));
+                    bool heard = false;
+                    double overlap = 0;
+                    if (rd != nullptr)
+                    {
+                        float lo = 0, hi = 0, lo2 = 0, hi2 = 0;
+                        rd->readMaxLevels (0, rd->lengthInSamples, lo, hi, lo2, hi2);
+                        const float peak = juce::jmax (std::abs (lo), hi, std::abs (lo2), hi2);
+                        // how many notes sound at once, on average, over the intro (from the part itself)
+                        int samples = 0;
+                        for (double t = 0.25; t < 11.75; t += 0.25, ++samples)
+                            for (auto& n : g->notes) if (n.start <= t && n.start + n.length > t) overlap += 1.0;
+                        overlap /= juce::jmax (1, samples);
+                        heard = peak > 0.05f && peak < 1.0f && overlap >= 2.0;
+                    }
+                    std::cout << "  rendered on its own: " << juce::String (overlap, 1) << " strings ringing together on average" << (heard ? "  ok" : "  FAILED") << std::endl;
+                }
+            }
+        }
+
+        //======================================================================
+        //  1.46: Play the Chord Track, the Band's rules, and the sound that connects
+        //======================================================================
+        void chordPlayerTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "play the chord track and the band's rules:" << std::endl;
+            auto chordOf = [] (int root, const char* q) { Theory::Chord c; c.root = root; c.quality = q; return c; };
+            const Theory::Key keyE { 4, false };
+            auto keyAt = [keyE] (double) { return keyE; };
+            std::vector<ChordTrack::Event> ev;
+            {
+                const int roots[] = { 0, 7, 2, 0, 7, 5 };
+                const char* q[] = { "", "", "m", "", "", "" };
+                for (int i = 0; i < 6; ++i) { ChordTrack::Event e; e.chord = chordOf (roots[i], q[i]); e.start = i * 2.0; e.length = 2.0; ev.push_back (e); }
+            }
+            const int bassPcs[] = { 4, 11, 6, 4, 11, 9 };
+            auto inChord = [] (const std::vector<ChordPlayer::Note>& v, double a, double b)
+            {
+                std::vector<ChordPlayer::Note> o;
+                for (auto& n : v) if (n.start >= a - 0.05 && n.start < b - 0.05) o.push_back (n);
+                return o;
+            };
+
+            // 1. Worship picking on a guitar: a bass note starts each chord, the strings ring to the chord change, the last one fades
+            {
+                const auto v = ChordPlayer::notesFor (ev, keyAt, ChordPlayer::Pattern::worshipPicking, ChordPlayer::Role::guitar);
+                bool ok = ! v.empty();
+                for (int ci = 0; ci < 6; ++ci)
+                {
+                    const auto in = inChord (v, ci * 2.0, ci * 2.0 + 2.0);
+                    ok = ok && in.size() == 4 && in.front().pitch <= 52 && in.front().pitch % 12 == bassPcs[ci];
+                    for (size_t k = 0; k < in.size(); ++k)
+                    {
+                        const double end = in[k].start + in[k].length;
+                        ok = ok && (ci < 5 ? end >= ci * 2.0 + 1.95 && end <= ci * 2.0 + 2.0 + 1.0e-6 : end >= 13.9);   // to the next chord; the last fades 2 beats
+                        if (k > 0) ok = ok && in[k].pitch >= 57 && in[k].pitch <= 71;
+                    }
+                }
+                std::cout << "  worship picking (guitar): bass note on each chord, strings ring to the change, the last chord fades on" << (ok ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 2. Held chords on keys: no gap between chords; a chord before a gap fades for 2 beats, not cut
+            {
+                auto gapped = ev;
+                gapped.resize (3);
+                ChordTrack::Event late; late.chord = chordOf (5, ""); late.start = 12.0; late.length = 4.0; gapped.push_back (late);   // a gap from 6 to 12
+                const auto v = ChordPlayer::notesFor (gapped, keyAt, ChordPlayer::Pattern::held, ChordPlayer::Role::keys);
+                bool ok = ! v.empty();
+                for (auto& n : v)
+                {
+                    const double end = n.start + n.length;
+                    if (n.start < 3.9)                       ok = ok && end >= n.start + 1.95 && end <= n.start + 2.0;       // rings into the next chord
+                    else if (n.start < 5.9)                  ok = ok && std::abs (end - 8.0) < 0.01;                          // before the gap: 2 beats on
+                    else                                     ok = ok && std::abs (end - 18.0) < 0.01;                         // the last: 2 beats on
+                }
+                const bool chordsFull = inChord (v, 0.0, 2.0).size() >= 4;
+                std::cout << "  held chords (keys): full chords, joined; before a gap and at the end they fade on 2 beats" << (ok && chordsFull ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 3. Bass roots and soft strum
+            {
+                const auto b = ChordPlayer::notesFor (ev, keyAt, ChordPlayer::Pattern::bassRoots, ChordPlayer::Role::bass);
+                bool bassOk = b.size() == 6;
+                for (size_t i = 0; i < b.size() && i < 6; ++i) bassOk = bassOk && b[i].pitch % 12 == bassPcs[i] && b[i].pitch >= 28 && b[i].pitch <= 43;
+                const auto st = ChordPlayer::notesFor (ev, keyAt, ChordPlayer::Pattern::softStrum, ChordPlayer::Role::guitar);
+                const auto first = inChord (st, 0.0, 2.0);
+                int downs = 0, ups = 0;
+                for (auto& n : first) { if (n.pitch <= 52) ++downs; if (n.start > 1.4 && n.start < 1.6) ++ups; }
+                bool upNoBass = true;
+                for (auto& n : first) if (n.start > 1.4 && n.start < 1.6 && n.pitch <= 52) upNoBass = false;
+                const bool strumOk = downs == 2 && ups >= 3 && upNoBass;
+                std::cout << "  bass roots: one held note per chord in the bass range; soft strum: downs on the beat, the up-strum misses the bass string"
+                          << (bassOk && strumOk ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 4. In a song: on your own track, with your sound; your clip untouched; it follows chord changes; undo; stop
+            {
+                auto editFile = folder.getChildFile ("chord_player.tracktionedit");
+                editFile.deleteFile();
+                auto edit = te::createEmptyEdit (engine, editFile);
+                edit->editFileRetriever = [editFile] { return editFile; };
+                edit->tempoSequence.getTempos()[0]->setBpm (72.0);
+                for (auto& e : ev) ChordTrack::add (*edit, e.chord, e.start, e.length);
+                edit->ensureNumberOfAudioTracks (1);
+                auto* gt = te::getAudioTracks (*edit)[0];
+                gt->setName ("Electric guitar");
+                if (auto pl = edit->getPluginCache().createNewPlugin (GuitarPlugin::xmlTypeName, {})) gt->pluginList.insertPlugin (pl, 0, nullptr);
+                auto mine = gt->insertMIDIClip ("my riff", te::TimeRange (te::TimePosition::fromSeconds (20.0), te::TimePosition::fromSeconds (24.0)), nullptr);
+                mine->getSequence().addNote (64, te::BeatPosition(), te::BeatDuration::fromBeats (1.0), 100, 0, nullptr);
+                const auto soundBefore = StudioEngine::getInstrumentId (*gt);
+
+                edit->getUndoManager().beginNewTransaction();
+                const auto report = ChordPlayer::playOnTrack (*gt, keyAt, ChordPlayer::suggestedFor (soundBefore));
+                te::MidiClip* clip = nullptr;
+                for (auto* c : gt->getClips()) if (c->state.hasProperty (ChordPlayer::patternId)) clip = dynamic_cast<te::MidiClip*> (c);
+                const bool placed = clip != nullptr && clip->getName() == "Chords: Worship picking (Here I Am to Worship)" && clip->getSequence().getNumNotes() == 24
+                                 && StudioEngine::getInstrumentId (*gt) == soundBefore && mine->getSequence().getNumNotes() == 1 && gt->getClips().size() == 2
+                                 && ChordPlayer::patternOn (*gt) == (int) ChordPlayer::Pattern::worshipPicking && report.contains ("own sound");
+                std::cout << "  on your guitar track: \"" << (clip != nullptr ? clip->getName() : juce::String ("-")) << "\", your sound and your clip untouched"
+                          << (placed ? "  ok" : "  FAILED") << std::endl;
+
+                const int same = ChordPlayer::followChordTrack (*edit, keyAt);
+                edit->getUndoManager().beginNewTransaction();
+                const auto events = ChordTrack::getEvents (*edit);
+                ChordTrack::setChord (*edit, events[2].node, chordOf (9, "m"));        // F#m -> C#m
+                const int remade = ChordPlayer::followChordTrack (*edit, keyAt);
+                te::MidiClip* after = nullptr;
+                for (auto* c : gt->getClips()) if (c->state.hasProperty (ChordPlayer::patternId)) after = dynamic_cast<te::MidiClip*> (c);
+                bool follows = same == 0 && remade == 1 && after != nullptr && ChordPlayer::followChordTrack (*edit, keyAt) == 0;
+                if (after != nullptr)
+                {
+                    bool csharp = false;
+                    for (auto* n : after->getSequence().getNotes())
+                    {
+                        const double b = n->getStartBeat().inBeats() + after->getStartBeat().inBeats();
+                        if (b > 3.95 && b < 4.05 && n->getNoteNumber() % 12 == 1) csharp = true;
+                    }
+                    follows = follows && csharp;
+                }
+                std::cout << "  change a chord on the Chord Track: the track follows (C#m in the bass)" << (follows ? "  ok" : "  FAILED") << std::endl;
+
+                edit->getUndoManager().undo();     // the chord change and its new notes
+                edit->getUndoManager().undo();     // Play the Chord Track
+                bool undone = true;
+                for (auto* c : gt->getClips()) undone = undone && ! c->state.hasProperty (ChordPlayer::patternId);
+                undone = undone && gt->getClips().size() == 1;
+                edit->getUndoManager().redo();
+                const bool stopped = ChordPlayer::stopOnTrack (*gt) && ChordPlayer::patternOn (*gt) < 0 && gt->getClips().size() == 1;
+                std::cout << "  undo takes it away (your clip stays); Stop removes it" << (undone && stopped ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 5. The Band: a new song starts with nothing ticked and the extras off
+            {
+                auto editFile = folder.getChildFile ("band_rules.tracktionedit");
+                editFile.deleteFile();
+                auto edit = te::createEmptyEdit (engine, editFile);
+                edit->editFileRetriever = [editFile] { return editFile; };
+                const auto s = Backing::savedSettings (*edit);
+                bool none = true;
+                for (auto p : s.players) none = none && ! p;
+                const bool ok = none && ! s.followSections && ! s.fills && ! s.ending && ! s.answer && ! s.drumVariation && ! s.growth;
+                std::cout << "  a new song: no player ticked, lighter sections, fills, ending, answers, drum variety and growth off" << (ok ? "  ok" : "  FAILED") << std::endl;
+
+                // 6. Your electric guitar keeps its sound; your own notes are never written over
+                for (auto& e : ev) ChordTrack::add (*edit, e.chord, e.start, e.length);
+                edit->ensureNumberOfAudioTracks (1);
+                auto* gt = te::getAudioTracks (*edit)[0];
+                gt->setName ("Guitar");
+                if (auto pl = edit->getPluginCache().createNewPlugin (GuitarPlugin::xmlTypeName, {})) gt->pluginList.insertPlugin (pl, 0, nullptr);
+                auto set = Backing::Settings::firstChoice();
+                set.players[Backing::guitar] = true;
+                set.style = 0;
+                for (int i = 0; i < (int) Backing::styles().size(); ++i) if (juce::String (Backing::styles()[(size_t) i].name) == "Worship ballad") set.style = i;
+                set.sound[Backing::guitar] = "guitarNylon";
+                juce::StringArray soundCalls;
+                Backing::SoundSetter setter = [&] (te::AudioTrack& t, const juce::String& id) { soundCalls.add (t.getName() + "=" + id); };
+                const auto r1 = Backing::apply (*edit, keyE, 4.0, set, {}, setter);
+                int bandClips = 0, tracks = te::getAudioTracks (*edit).size();
+                for (auto* c : gt->getClips()) if (Backing::isBandClip (*c)) ++bandClips;
+                const bool soundOk = soundCalls.isEmpty() && StudioEngine::getInstrumentId (*gt) == "guitar" && bandClips == 1 && tracks == 1 && r1.contains ("Kept your sound");
+                std::cout << "  your empty Guitar track: the band plays on it and keeps your electric guitar (not the style's nylon)" << (soundOk ? "  ok" : "  FAILED") << std::endl;
+                if (! soundOk) std::cout << "    " << soundCalls.joinIntoString (",") << " id " << StudioEngine::getInstrumentId (*gt) << " clips " << bandClips << " tracks " << tracks << "\n    " << r1 << std::endl;
+
+                // Now a few notes of your own on that track: the band moves to a track of its own, same sound
+                for (auto* c : gt->getClips()) if (Backing::isBandClip (*c)) c->removeFromParent();
+                auto mine = gt->insertMIDIClip ("my line", te::TimeRange (te::TimePosition(), te::TimePosition::fromSeconds (3.0)), nullptr);
+                for (int i = 0; i < 3; ++i) mine->getSequence().addNote (64 + i, te::BeatPosition::fromBeats (i), te::BeatDuration::fromBeats (0.5), 100, 0, nullptr);
+                Backing::apply (*edit, keyE, 4.0, set, {}, setter);
+                Backing::apply (*edit, keyE, 4.0, set, {}, setter);       // again: the same band track is used, no third track
+                const auto all = te::getAudioTracks (*edit);
+                te::AudioTrack* own = all.size() == 2 ? all[1] : nullptr;
+                int ownBand = 0, onMine = 0;
+                if (own != nullptr) for (auto* c : own->getClips()) if (Backing::isBandClip (*c)) ++ownBand;
+                for (auto* c : gt->getClips()) if (Backing::isBandClip (*c)) ++onMine;
+                const bool ownOk = own != nullptr && own->getName() == "Guitar (band)" && ownBand == 1 && onMine == 0 && mine->getSequence().getNumNotes() == 3
+                                && StudioEngine::getInstrumentId (*own) == "guitar";
+                std::cout << "  your notes on the track: the band plays on \"" << (own != nullptr ? own->getName() : juce::String ("-")) << "\" with your sound; your 3 notes untouched"
+                          << (ownOk ? "  ok" : "  FAILED") << std::endl;
+            }
+
+            // 7. The sound connects in the band: in Worship ballad the piano rings until its next chord; the last chord fades;
+            //    in Praise the guitar's short chicks stay short
+            {
+                std::vector<ChordTrack::Event> four;
+                const int roots[] = { 0, 7, 9, 5 };
+                for (int i = 0; i < 4; ++i) { ChordTrack::Event e; e.chord = chordOf (roots[i], roots[i] == 9 ? "m" : ""); e.start = i * 4.0; e.length = 4.0; four.push_back (e); }
+                Backing::Settings set;
+                set.justMyChords();
+                set.humanise = 0.0f;
+                for (int i = 0; i < (int) Backing::styles().size(); ++i) if (juce::String (Backing::styles()[(size_t) i].name) == "Worship ballad") set.style = i;
+                const auto parts = Backing::arrange (four, {}, keyE, 4.0, set);
+                bool joined = true, fades = false;
+                for (auto& pt : parts)
+                {
+                    if (pt.player != Backing::keys) continue;
+                    std::vector<double> on;
+                    for (auto& n : pt.notes) on.push_back (n.start);
+                    std::sort (on.begin(), on.end());
+                    for (auto& n : pt.notes)
+                    {
+                        const auto it = std::upper_bound (on.begin(), on.end(), n.start + 0.03);
+                        if (it != on.end() && n.length >= 0.15 && n.start + n.length < *it - 0.05) joined = false;
+                        if (n.start + n.length > 16.0 + 1.5) fades = true;
+                    }
+                }
+                Backing::Settings praise = set;
+                praise.style = 0;
+                int shortChicks = 0;
+                for (auto& pt : Backing::arrange (four, {}, keyE, 4.0, praise))
+                    if (pt.player == Backing::guitar) for (auto& n : pt.notes) if (n.length < 0.15) ++shortChicks;
+                std::cout << "  the band's sound connects: worship piano joined chord to chord, the last chord fades on; praise guitar chicks still short ("
+                          << shortChicks << ")" << (joined && fades && shortChicks > 4 ? "  ok" : "  FAILED") << std::endl;
+                if (! (joined && fades && shortChicks > 4))
+                    for (auto& pt : parts)
+                        if (pt.player == Backing::keys)
+                        {
+                            std::cout << "    joined " << (int) joined << " fades " << (int) fades << ":";
+                            for (auto& n : pt.notes) std::cout << " " << n.pitch << "@" << juce::String (n.start, 2) << "/" << juce::String (n.length, 2);
+                            std::cout << std::endl;
+                        }
+            }
+        }
+
+        //======================================================================
+        //  1.48: what is missing in a song is found and said plainly; files you moved are found again
+        //======================================================================
+        void songHealthTests (te::Engine& engine, const juce::File& folder)
+        {
+            std::cout << "missing sounds:" << std::endl;
+            const auto dir = folder.getChildFile ("health");
+            dir.deleteRecursively();
+            dir.getChildFile ("moved/sounds").createDirectory();
+            auto writeWav = [] (const juce::File& f, int length)
+            {
+                juce::AudioBuffer<float> b (1, length);
+                for (int i = 0; i < length; ++i) b.setSample (0, i, 0.4f * (float) std::sin (i * 0.0627));
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::OutputStream> os (f.createOutputStream().release());
+                std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), 44100.0, 1, 16, {}, 0));
+                if (w != nullptr) { os.release(); w->writeFromAudioSampleBuffer (b, 0, length); }
+            };
+            // The "moved" folder holds the sound and the recording, under their old names
+            writeWav (dir.getChildFile ("moved/sounds/c4.wav"), 22050);
+            dir.getChildFile ("moved/sounds/Brass Marcato.sfz").replaceWithText ("<region> sample=c4.wav pitch_keycenter=60\n");
+            writeWav (dir.getChildFile ("moved/take1.wav"), 44100);
+            writeWav (dir.getChildFile ("take1.wav"), 44100);
+
+            auto editFile = dir.getChildFile ("health.tracktionedit");
+            auto edit = te::createEmptyEdit (engine, editFile);
+            edit->editFileRetriever = [editFile] { return editFile; };
+            edit->ensureNumberOfAudioTracks (3);
+            auto tracks = te::getAudioTracks (*edit);
+            tracks[0]->setName ("Brass Section");
+            if (auto pl = edit->getPluginCache().createNewPlugin (SamplerPlugin::xmlTypeName, {}))
+            {
+                if (auto* sm = dynamic_cast<SamplerPlugin*> (pl.get()))
+                {
+                    sm->sfzPath = dir.getChildFile ("gone/Brass Marcato.sfz").getFullPathName();
+                    sm->instrumentId = "sfz";
+                }
+                tracks[0]->pluginList.insertPlugin (pl, 0, nullptr);
+            }
+            tracks[1]->setName ("Lead Vocal");
+            auto take = tracks[1]->insertWaveClip ("Lead take", dir.getChildFile ("take1.wav"),
+                                                   te::ClipPosition { te::TimeRange (te::TimePosition(), te::TimePosition::fromSeconds (1.0)) }, false);
+            if (take != nullptr) take->getSourceFileReference().setToFile (dir.getChildFile ("take1.wav"), te::SourceFileReference::PathStyle::alwaysAbsolute, false);
+            tracks[2]->setName ("Piano");
+            if (auto pl = edit->getPluginCache().createNewPlugin (StudioKeysPlugin::xmlTypeName, {})) tracks[2]->pluginList.insertPlugin (pl, 0, nullptr);
+            dir.getChildFile ("take1.wav").deleteFile();             // the recording was moved away
+
+            for (int i = 0; i < 300 && SongHealth::stillLoading (*edit); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            auto problems = SongHealth::find (*edit);
+            int sfz = 0, rec = 0;
+            for (auto& pr : problems)
+            {
+                if (pr.kind == SongHealth::Problem::Kind::sfzMissing && pr.trackName == "Brass Section" && pr.what == "Brass Marcato.sfz") ++sfz;
+                if (pr.kind == SongHealth::Problem::Kind::recordingMissing && pr.trackName == "Lead Vocal") ++rec;
+            }
+            const auto text = SongHealth::describe (problems);
+            const bool foundOk = problems.size() == 2 && sfz == 1 && rec == 1 && text.contains ("Brass Section: the sound file \"Brass Marcato.sfz\" is not on this computer")
+                              && text.contains ("Lead Vocal: the recording");
+            std::cout << "  found: a missing sound file and a moved recording, said by track name (the piano is fine)" << (foundOk ? "  ok" : "  FAILED") << std::endl;
+            if (! foundOk) std::cout << "    " << problems.size() << " problems:\n" << text << std::endl;
+            if (! foundOk && take != nullptr) std::cout << "    take file " << take->getSourceFileReference().getFile().getFullPathName() << " exists " << (int) take->getSourceFileReference().getFile().existsAsFile()
+                                                       << " original " << take->getOriginalFile().getFullPathName() << " clips on vocal " << tracks[1]->getClips().size() << std::endl;
+            if (! foundOk && take == nullptr) std::cout << "    no take clip" << std::endl;
+
+            // Find the files in the folder they were moved to
+            const int recFound = SongHealth::relinkRecordings (*edit, dir.getChildFile ("moved"));
+            bool sfzFound = false;
+            for (auto& pr : problems)
+                if (pr.kind == SongHealth::Problem::Kind::sfzMissing)
+                {
+                    const auto hits = dir.getChildFile ("moved").findChildFiles (juce::File::findFiles, true, pr.file.getFileName());
+                    sfzFound = ! hits.isEmpty() && SongHealth::relinkSfz (pr, hits.getFirst());
+                }
+            for (int i = 0; i < 300 && SongHealth::stillLoading (*edit); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            const auto left = SongHealth::find (*edit);
+            const bool relinked = recFound == 1 && sfzFound && left.empty() && take != nullptr && take->getSourceFileReference().getFile().existsAsFile();
+            std::cout << "  \"Find the files\": the recording and the sound are found in the folder they were moved to; nothing missing after" << (relinked ? "  ok" : "  FAILED") << std::endl;
+            if (! relinked) std::cout << "    rec " << recFound << " sfz " << (int) sfzFound << " left " << left.size() << "\n" << SongHealth::describe (left) << std::endl;
         }
 
         void scrollTests()
@@ -10261,7 +10662,7 @@ namespace RenderTest
                 "GPS_ONLY_BASS", "GPS_ONLY_BREATHS", "GPS_ONLY_BUSES", "GPS_ONLY_CLOSING", "GPS_ONLY_DEESS", "GPS_ONLY_DELAY", "GPS_ONLY_FEEL", "GPS_ONLY_FILES",
                 "GPS_ONLY_GUITAR", "GPS_ONLY_HARMONY", "GPS_ONLY_INSTALL", "GPS_ONLY_KEYCHANGE", "GPS_ONLY_KEYS", "GPS_ONLY_LAPTOP", "GPS_ONLY_LEAK", "GPS_ONLY_LEARN",
                 "GPS_ONLY_LIVELY", "GPS_ONLY_LOOPS", "GPS_ONLY_NAMES", "GPS_ONLY_ORGAN", "GPS_ONLY_PAD", "GPS_ONLY_MELODY", "GPS_ONLY_PERC", "GPS_ONLY_PSALMIST", "GPS_ONLY_RELEASE", "GPS_ONLY_ROLL", "GPS_ONLY_ROOM",
-                "GPS_ONLY_SAFETY", "GPS_ONLY_SCROLL", "GPS_ONLY_SFZ", "GPS_ONLY_TEMPOMAP", "GPS_ONLY_FOLDERS", "GPS_ONLY_RANGE", "GPS_ONLY_TRACKTOOLS", "GPS_ONLY_PLAYFEEL", "GPS_ONLY_VOCALSOUND", "GPS_ONLY_OVERDUB", "GPS_ONLY_PITCHEDIT", "GPS_ONLY_PART3", "GPS_ONLY_FLEX", "GPS_ONLY_MIXTOOLS", "GPS_ONLY_BANDSTYLES", "GPS_ONLY_ORCHESTRA", "GPS_ONLY_SYNTH", "GPS_ONLY_PSALMIST2", "GPS_ONLY_SECTIONMIX", "GPS_ONLY_SILENT", "GPS_ONLY_STEP22", "GPS_ONLY_TEMPO", "GPS_ONLY_TIMING", "GPS_ONLY_V120", "GPS_ONLY_VOICE", "GPS_REAL_SFZ" };
+                "GPS_ONLY_SAFETY", "GPS_ONLY_SCROLL", "GPS_ONLY_SFZ", "GPS_ONLY_TEMPOMAP", "GPS_ONLY_FOLDERS", "GPS_ONLY_RANGE", "GPS_ONLY_TRACKTOOLS", "GPS_ONLY_PLAYFEEL", "GPS_ONLY_VOCALSOUND", "GPS_ONLY_OVERDUB", "GPS_ONLY_PITCHEDIT", "GPS_ONLY_PART3", "GPS_ONLY_FLEX", "GPS_ONLY_MIXTOOLS", "GPS_ONLY_BANDSTYLES", "GPS_ONLY_ORCHESTRA", "GPS_ONLY_SYNTH", "GPS_ONLY_SOLOGUITAR", "GPS_ONLY_CHORDPLAYER", "GPS_ONLY_HEALTH", "GPS_ONLY_PSALMIST2", "GPS_ONLY_SECTIONMIX", "GPS_ONLY_SILENT", "GPS_ONLY_STEP22", "GPS_ONLY_TEMPO", "GPS_ONLY_TIMING", "GPS_ONLY_V120", "GPS_ONLY_VOICE", "GPS_REAL_SFZ" };
             bool otherOnly = false;
             for (auto* n : only) otherOnly = otherOnly || juce::SystemStats::getEnvironmentVariable (n, {}).isNotEmpty();
             const bool onlyRemote = juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_REMOTE", {}).isNotEmpty();
@@ -10643,6 +11044,24 @@ namespace RenderTest
             return true;
         }
 
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_HEALTH", {}).isNotEmpty())
+        {
+            songHealthTests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_CHORDPLAYER", {}).isNotEmpty())
+        {
+            chordPlayerTests (engine, folder);
+            return true;
+        }
+
+        if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_SOLOGUITAR", {}).isNotEmpty())
+        {
+            soloGuitarTests (engine, folder);
+            return true;
+        }
+
         if (juce::SystemStats::getEnvironmentVariable ("GPS_ONLY_SYNTH", {}).isNotEmpty())
         {
             synthTests (engine, folder);
@@ -10892,6 +11311,9 @@ namespace RenderTest
         bandStylesTests (engine, folder);
         orchestraTests (engine, folder);
         synthTests (engine, folder);
+        soloGuitarTests (engine, folder);
+        chordPlayerTests (engine, folder);
+        songHealthTests (engine, folder);
         psalmistStudioTests (engine, folder);
         backingTests (engine, folder);
         bandControlTests (engine, folder);

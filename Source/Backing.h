@@ -20,6 +20,8 @@ namespace te = tracktion;
 namespace Backing
 {
     enum Player { bass = 0, keys, organ, guitar, drums, numPlayers };
+    /** 1.46: the strings a worship guitarist picks over this chord (A3..B4, with the key's open strings ringing) */
+    std::vector<int> pickingStrings (const Theory::Chord&, const Theory::Key&);
     juce::String playerName (int player);
 
     struct Style
@@ -78,6 +80,8 @@ namespace Backing
 
         juce::String toString() const;                  // saved with the song, so the band can be remade the same way
         static Settings fromString (const juce::String&);
+        /** 1.46: a song that never had a band: no player ticked, the extras (lighter sections, fills, ending, answers, drum variety, growth) off */
+        static Settings firstChoice();
         void justMyChords();                            // no runs, fills, answers, growth or drum variety
     };
 

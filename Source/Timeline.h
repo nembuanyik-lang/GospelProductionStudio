@@ -29,7 +29,9 @@ private:
     enum class Drag { none, position, loopStart, loopEnd, loopMove, loopNew, range };
     Drag drag = Drag::none;
     double dragStartBeat = 0.0, origLoopStart = 0.0, origLoopEnd = 0.0;
-    bool isInLoopStrip (int y) const   { return y >= getHeight() / 2; }
+    // 1.49: three rows, so nothing sits on top of anything: bar numbers, then tags and markers, then the loop
+    static constexpr float tagTop = 17.0f, tagH = 13.0f, loopTop = 31.0f;
+    bool isInLoopStrip (int y) const   { return y >= (int) loopTop - 1; }
 
     // Tempo, time-signature and key-change tags along the top (1.27)
     struct Tag { juce::Rectangle<float> area; int kind = 0; double beat = 0.0; };      // kind: 0 tempo, 1 time signature, 2 key
@@ -78,10 +80,11 @@ private:
 //==============================================================================
 //  Track lanes with clips: select, move, trim, copy, delete.
 //==============================================================================
-class TimelineLanes final : public juce::Component
+class TimelineLanes final : public juce::Component, public juce::TooltipClient
 {
 public:
     explicit TimelineLanes (TimelineView& o) : owner (o) { setWantsKeyboardFocus (true); }
+    juce::String getTooltip() override;     // 1.49: a chord's full name when its block is too short to show it
 
     void paint (juce::Graphics&) override;
     void paintContent (juce::Graphics&);
@@ -142,7 +145,14 @@ public:
     void releaseEdit();                     // call before the song is closed
 
     // Geometry ---------------------------------------------------------------
-    static constexpr int headerWidth = 230, rulerHeight = 40, sectionLaneHeight = 34, chordLaneHeight = 38, trackHeight = 66, folderHeight = 30;
+    static constexpr int headerWidth = 230, rulerHeight = 48, sectionLaneHeight = 34, chordLaneHeight = 38, folderHeight = 30;
+    // 1.47: track height, Small / Medium / Large (Shift+Up and Shift+Down, or the Rows button)
+    static inline int trackHeight = 66;
+    static constexpr int trackHeights[3] { 48, 66, 96 };
+    int trackSize = 1;
+    void setTrackSize (int size);
+    std::function<void()> onToggleClickLoop;     // 1.47: the click and loop settings fold away
+    void setClickLoopShown (bool);
     static constexpr int chordLane = 1, firstTrackLane = 2;
 
     te::Edit* getEdit() const               { return engine.getEdit(); }
@@ -280,6 +290,7 @@ public:
     bool isPaletteShown() const             { return paletteShown; }
     bool paletteShown = true;
 
+    int chordFollowTick = 0;     // 1.46: how often the Chord Track players are checked
     Theory::Key currentKey() const          { return getKey ? getKey() : Theory::Key(); }     // the song's key
     Theory::Key keyAt (double beat);                                                         // with key changes
     Theory::Key keyAtPlayhead()             { return keyAt (getPlayheadBeat()); }
@@ -313,6 +324,7 @@ private:
     double lastPlayhead = -1.0;
 
     juce::TextButton addTrackButton { "+ Track" }, undoButton { "Undo" }, redoButton { "Redo" }, fitButton { "Fit" }, bandButton { "Band..." };
+    juce::TextButton clickLoopButton { "Click & loop" }, rowsButton { "Rows: M" };
     void openBand();
     juce::ComboBox snapBox;
     juce::Slider zoomSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };

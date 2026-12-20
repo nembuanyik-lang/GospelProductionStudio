@@ -97,6 +97,8 @@ private:
     juce::TextButton helpButton { "Help" };
     juce::TextButton learnButton { "Learn" };
     juce::TextButton remoteButton { "Remote" };
+    juce::TextButton settingsButton { "Settings" };       // 1.50: Audio Setup, Plugins and Updates in one menu
+    void showSettingsMenu();
     juce::TextButton keyboardButton { "Hide keyboard" };
     bool compactLayout = false, keyboardShown = true;
 

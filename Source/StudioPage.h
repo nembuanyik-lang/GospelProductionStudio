@@ -96,6 +96,14 @@ private:
     void openCompEditor (te::WaveAudioClip*);
     void closeCompEditor();
     bool compact = false;
+    bool clickLoopOpen = false;
+    // 1.48: missing sounds said plainly when a song opens; the computer's load shown while you work
+    juce::uint32 healthCheckAt = 0, healthCheckGiveUp = 0;
+    void checkSongHealth (bool always);
+    float loadShown = 0.0f;
+    int lastXruns = -1, loadTicks = 0;         // 1.47: the click and loop settings are folded away until you ask for them
+    juce::String flashText;             // 1.47: a short note in the song line ("Saved")
+    juce::uint32 flashUntil = 0;
     void openPianoRoll (te::MidiClip*);
     void closePianoRoll();
     void openDrumGrid (te::MidiClip*);

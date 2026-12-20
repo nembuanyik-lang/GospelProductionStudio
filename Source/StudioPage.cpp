@@ -1,6 +1,9 @@
 #include "TempoFollow.h"
 #include "InstrumentPanel.h"
 #include "StudioPage.h"
+#include "SongHealth.h"
+#include "CrashReport.h"
+#include "SoundLibrary.h"
 #include "Psalmist.h"
 #include "Automation.h"
 #include "ExportPage.h"
@@ -123,6 +126,18 @@ StudioPage::StudioPage (StudioEngine& e, SongLibrary& lib)
     timeline.setPaletteShown (chordPanelOpen);
     timeline.onChordSelected = [this] (const Theory::Chord* c) { chordPanel->showSuggestionsFor (c); };
     timeline.onSaveSelection = [this] { chordPanel->saveSelectionAsProgression(); };
+
+    // 1.47: the click and loop settings fold away (the metronome button stays in the transport row)
+    clickLoopOpen = StudioEngine::getSetting ("clickLoopOpen", 0) != 0;
+    timeline.setClickLoopShown (clickLoopOpen);
+    timeline.onToggleClickLoop = [this]
+    {
+        clickLoopOpen = ! clickLoopOpen;
+        StudioEngine::setSetting ("clickLoopOpen", clickLoopOpen ? 1 : 0);
+        timeline.setClickLoopShown (clickLoopOpen);
+        resized();
+        repaint();
+    };
 
     // ---- Piano roll (Step 7) -------------------------------------------------
     pianoRoll = std::make_unique<PianoRoll> (engine, timeline);
@@ -600,6 +615,8 @@ void StudioPage::openSong (const juce::String& id)
 
     songId = id;
     engine.openSong (*song, library.getSongFolder (id).getChildFile ("project.tracktionedit"));
+    healthCheckAt = juce::Time::getMillisecondCounter() + 1500;          // 1.48: look for missing sounds once they have loaded
+    healthCheckGiveUp = healthCheckAt + 20000;
     engine.ensureSections (*song);
     Psalmist::applyPending (engine, library.getSongFolder (id));        // a song from Psalmist: its chords and melody, once
     timeline.editChanged();
@@ -760,6 +777,16 @@ void StudioPage::tapTempo()
 bool StudioPage::handleShortcut (const juce::KeyPress& key)
 {
     if (key == juce::KeyPress::spaceKey)                     { engine.togglePlay(); return true; }
+    // 1.47: Ctrl+S saves now (the song is also saved by itself every few seconds)
+    if (key.getModifiers().isCommandDown() && juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) key.getKeyCode()) == 's' && songId.isNotEmpty())
+    {
+        engine.save();
+        flashText = "Saved";
+        flashUntil = juce::Time::getMillisecondCounter() + 2500;
+        repaint();
+        juce::Timer::callAfterDelay (2600, [safe = juce::Component::SafePointer<StudioPage> (this)] { if (safe != nullptr) safe->repaint(); });
+        return true;
+    }
     if (key == juce::KeyPress::homeKey)                      { engine.returnToStart(); return true; }
     if (songId.isNotEmpty() && key.getTextCharacter() == 'r'){ engine.toggleRecord(); return true; }
     if (key.getTextCharacter() == 'l')                       { engine.setLooping (! engine.isLooping()); return true; }
@@ -777,6 +804,36 @@ void StudioPage::refreshAfterRemote()
 
 void StudioPage::timerCallback()
 {
+    // 1.48: missing sounds, said once the song's sounds have finished loading
+    if (healthCheckAt != 0 && juce::Time::getMillisecondCounter() > healthCheckAt)
+    {
+        auto* ed = engine.getEdit();
+        if (ed == nullptr) healthCheckAt = 0;
+        else if (! SongHealth::stillLoading (*ed) || juce::Time::getMillisecondCounter() > healthCheckGiveUp)
+        {
+            healthCheckAt = 0;
+            checkSongHealth (false);
+        }
+    }
+
+    // 1.48: the computer's load, and a plain warning when the sound crackles (twice a second)
+    if (++loadTicks >= 15)
+    {
+        loadTicks = 0;
+        const float cpu = engine.getCpuUsage() * 100.0f;
+        const bool busy = engine.isPlaying() || engine.isRecording();
+        int xruns = -1;
+        if (auto* dev = engine.getAudioDeviceManager().getCurrentAudioDevice()) xruns = dev->getXRunCount();
+        if (busy && lastXruns >= 0 && xruns > lastXruns && inputWarning.isEmpty())
+        {
+            inputWarning = "The sound crackled: the computer is too busy. Freeze heavy tracks (right-click > Freeze) or raise the buffer in Audio Setup.";
+            inputWarningUntil = juce::Time::getMillisecondCounter() + 8000;
+            repaint();
+        }
+        lastXruns = xruns;
+        if (std::abs (cpu - loadShown) >= 1.0f) { loadShown = cpu; repaint (positionArea); }
+    }
+
     if (++autosaveTicks >= 300)      // every 10 seconds at 30 Hz
     {
         autosaveTicks = 0;
@@ -855,9 +912,9 @@ void StudioPage::paint (juce::Graphics& g)
     // ---- Song header --------------------------------------------------------
     auto headerBox = headerArea.withTrimmedRight (versionsButton.isVisible() ? versionsButton.getWidth() + 12 : 0);
     g.setColour (text);
-    g.setFont (studioFont (compact ? 16.0f : 21.0f, true));
+    g.setFont (studioFont (compact ? 16.0f : 19.0f, true));
     const auto titleText = song != nullptr ? song->title : juce::String ("No song open");
-    if (compact)
+    if (true)       // 1.47: always one line (title, then the details beside it)
     {
         // One line: title, then the details beside it
         const auto w = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), titleText) + 16;
@@ -875,9 +932,10 @@ void StudioPage::paint (juce::Graphics& g)
                     ? song->key + dot + song->timeSignature + dot + juce::String (song->tempo)
                           + (song->isCompoundMeter() ? " BPM (dotted quarter)" : " BPM") + dot + song->theme
                           + (tempoStatus.isNotEmpty() ? dot + tempoStatus : juce::String())
+                          + (flashText.isNotEmpty() && juce::Time::getMillisecondCounter() < flashUntil ? dot + flashText : juce::String())
                     : juce::String ("In the Song Library, choose a song and click Open in Studio. "
                                     "The keyboard still plays meanwhile."),
-                headerBox, compact ? juce::Justification::centredLeft : juce::Justification::topLeft, true);
+                headerBox, juce::Justification::centredLeft, true);
 
     if (inputWarning.isNotEmpty())
     {
@@ -942,6 +1000,14 @@ void StudioPage::paint (juce::Graphics& g)
             g.drawText (juce::String (mins) + ":" + juce::String (secs - mins * 60.0, 1).paddedLeft ('0', 4),
                         top, juce::Justification::centredRight);
 
+        // 1.48: the computer's load, at the bottom right (green, then orange from 50 %, red from 80 %)
+        if (engine.getAudioDeviceManager().getCurrentAudioDevice() != nullptr && juce::jlimit (1, 16, p.beatsInBar) <= 7)
+        {
+            g.setFont (studioFont (11.5f, true));
+            g.setColour (loadShown >= 80.0f ? bad : (loadShown >= 50.0f ? warn : good.withAlpha (0.8f)));
+            g.drawText ("Load " + juce::String (juce::roundToInt (loadShown)) + "%", inner.withTrimmedTop (2), juce::Justification::centredRight);
+        }
+
         // Beat lights: beat 1 gold, main pulses of 6/8 and 12/8 larger.
         const auto beats = juce::jlimit (1, 16, p.beatsInBar);
         const auto activeBeat = (lastPlaying || lastRecording) ? p.beat : 0;
@@ -977,9 +1043,9 @@ void StudioPage::resized()
                           || (drumGrid != nullptr && drumGrid->isVisible())
                           || isMixerOpen();
 
-    headerArea = editorOpen ? juce::Rectangle<int>() : area.removeFromTop (this->compact ? 24 : 44);
+    headerArea = editorOpen ? juce::Rectangle<int>() : area.removeFromTop (28);      // 1.47: one line, more room for tracks
     versionsButton.setVisible (! headerArea.isEmpty() && getOpenSong() != nullptr);
-    versionsButton.setBounds (headerArea.withLeft (headerArea.getRight() - 104).withSizeKeepingCentre (104, this->compact ? 24 : 30));
+    versionsButton.setBounds (headerArea.withLeft (headerArea.getRight() - 104).withSizeKeepingCentre (104, 26));
     if (! editorOpen)
         area.removeFromTop (this->compact ? 4 : 6);
 
@@ -993,17 +1059,20 @@ void StudioPage::resized()
     };
 
     // ---- Transport card -----------------------------------------------------
-    const auto bs = this->compact ? 42 : 50;
-    transportCard = area.removeFromTop (this->compact ? 60 : 72);
+    const auto bs = this->compact ? 40 : 46;
+    transportCard = area.removeFromTop (this->compact ? 58 : 66);
     auto t = transportCard.reduced (this->compact ? 10 : 12, this->compact ? 5 : 8);
 
-    auto buttons = t.removeFromLeft (5 * bs + 4 * 6);
+    // 1.47: the metronome sits with the transport, so the click and loop row can fold away
+    auto buttons = t.removeFromLeft (6 * bs + 5 * 6);
     buttons = buttons.withSizeKeepingCentre (buttons.getWidth(), bs);
-    for (auto* b : { &startButton, &playButton, &stopButton, &recordButton, &loopButton })
+    for (auto* b : { (juce::Button*) &startButton, (juce::Button*) &playButton, (juce::Button*) &stopButton,
+                     (juce::Button*) &recordButton, (juce::Button*) &loopButton, (juce::Button*) &clickButton })
     {
         b->setBounds (buttons.removeFromLeft (bs));
         buttons.removeFromLeft (6);
     }
+    clickButton.setVisible (true);
     t.removeFromLeft (8);
     punchButton.setBounds (t.removeFromLeft (62).withSizeKeepingCentre (62, 30));
     t.removeFromLeft (6);
@@ -1014,11 +1083,11 @@ void StudioPage::resized()
     t.removeFromRight (10);
 
     t.removeFromLeft (this->compact ? 10 : 14);
-    positionArea = t.removeFromLeft (this->compact ? 170 : 210);
+    positionArea = t.removeFromLeft (this->compact ? 160 : 190);
     t.removeFromLeft (this->compact ? 10 : 14);
 
     {
-        auto col = t.removeFromLeft (this->compact ? 200 : 230);
+        auto col = t.removeFromLeft (this->compact ? 190 : 210);
         t.removeFromLeft (12);
         tempoLabelArea = col.removeFromTop (18);
         labels.push_back ({ tempoLabelArea, "Tempo" });
@@ -1028,18 +1097,19 @@ void StudioPage::resized()
         tempoSlider.setBounds (r);
     }
     timeSigBox.setBounds (field (t, 92, "Time signature"));
-    keyBox.setBounds (field (t, juce::jlimit (100, 140, t.getWidth()), "Key"));
+    keyBox.setBounds (field (t, juce::jlimit (96, 140, t.getWidth()), "Key"));
 
     area.removeFromTop (this->compact ? 4 : 6);
 
     // ---- Metronome and loop card --------------------------------------------
-    for (juce::Component* c : { (juce::Component*) &clickButton, (juce::Component*) &clickSoundBox,
+    const bool showClickLoop = ! editorOpen && clickLoopOpen;
+    for (juce::Component* c : { (juce::Component*) &clickSoundBox,
                                 (juce::Component*) &clickVolume, (juce::Component*) &accentToggle,
                                 (juce::Component*) &countInBox, (juce::Component*) &loopStart, (juce::Component*) &loopLength,
                                 (juce::Component*) &overdubButton, (juce::Component*) &lineUpBox })
-        c->setVisible (! editorOpen);
+        c->setVisible (showClickLoop);
 
-    if (editorOpen)
+    if (! showClickLoop)
     {
         metronomeCard = {};
     }
@@ -1048,12 +1118,6 @@ void StudioPage::resized()
         metronomeCard = area.removeFromTop (this->compact ? 52 : 60);
         auto m = metronomeCard.reduced (12, this->compact ? 3 : 6);
 
-        {
-            auto col = m.removeFromLeft (50);
-            m.removeFromLeft (12);
-            labels.push_back ({ col.removeFromTop (this->compact ? 15 : 18), "Click" });
-            clickButton.setBounds (col.withSizeKeepingCentre (50, this->compact ? 27 : 30));
-        }
         clickSoundBox.setBounds (field (m, 120, "Click sound"));
         clickVolume.setBounds (field (m, 130, "Click volume"));
         accentToggle.setBounds (field (m, 130, " "));
@@ -1078,7 +1142,7 @@ void StudioPage::resized()
 
     if (chordPanelOpen && chordPanel != nullptr)
     {
-        chordPanel->setBounds (area.removeFromRight (juce::jlimit (340, 400, area.getWidth() / 3)));
+        chordPanel->setBounds (area.removeFromRight (340));      // 1.47: narrower (was up to 400)
         area.removeFromRight (8);
     }
 
@@ -1127,4 +1191,64 @@ void StudioPage::resized()
 
     timeline.setVisible (true);
     timeline.setBounds (area);
+}
+
+
+//==============================================================================
+// 1.48: missing sounds, said plainly with what to do
+void StudioPage::checkSongHealth (bool always)
+{
+    auto* ed = engine.getEdit();
+    if (ed == nullptr) return;
+    auto problems = SongHealth::find (*ed);
+    if (problems.empty())
+    {
+        if (always) Dialogs::message (this, "Nothing is missing", "Every sound, plugin and recording in this song is here.", juce::MessageBoxIconType::InfoIcon);
+        return;
+    }
+    bool files = false, downloads = false;
+    for (auto& p : problems)
+    {
+        files = files || p.kind == SongHealth::Problem::Kind::sfzMissing || p.kind == SongHealth::Problem::Kind::recordingMissing;
+        downloads = downloads || p.kind == SongHealth::Problem::Kind::notDownloaded;
+    }
+    CrashReport::note ("song health: " + juce::String ((int) problems.size()) + " missing");
+    auto* w = new juce::AlertWindow ("Something in this song is missing",
+                                     "The song opened, but these tracks are silent until they are fixed:\n\n" + SongHealth::describe (problems)
+                                         + "\n\nIf you moved the files, \"Find the files...\" looks for them in a folder you choose."
+                                         + (downloads ? " Sounds that are not downloaded yet come from Sounds." : ""),
+                                     juce::MessageBoxIconType::WarningIcon, this);
+    if (files) w->addButton ("Find the files...", 1);
+    if (downloads) w->addButton ("Open Sounds", 2);
+    w->addButton ("Later", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<StudioPage> (this), problems] (int r) mutable
+    {
+        if (safe == nullptr) return;
+        if (r == 2) { SoundLibrary::openWindow(); return; }
+        if (r != 1) return;
+        auto chooser = std::make_shared<juce::FileChooser> ("Choose the folder where the missing files are now",
+                                                             juce::File::getSpecialLocation (juce::File::userHomeDirectory));
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                              [safe, chooser, problems] (const juce::FileChooser& fc) mutable
+        {
+            if (safe == nullptr || fc.getResult() == juce::File()) return;
+            auto* edit = safe->engine.getEdit();
+            if (edit == nullptr) return;
+            const auto folder = fc.getResult();
+            edit->getUndoManager().beginNewTransaction();
+            int found = SongHealth::relinkRecordings (*edit, folder);
+            for (auto& p : problems)
+                if (p.kind == SongHealth::Problem::Kind::sfzMissing)
+                {
+                    const auto hits = folder.findChildFiles (juce::File::findFiles, true, p.file.getFileName());
+                    if (! hits.isEmpty() && SongHealth::relinkSfz (p, hits.getFirst())) ++found;
+                }
+            safe->timeline.refreshAll();
+            const auto left = SongHealth::find (*edit);
+            Dialogs::message (safe.getComponent(), "Find the files",
+                              juce::String (found) + (found == 1 ? " file was" : " files were") + " found and put back."
+                                  + (left.empty() ? juce::String (" Nothing is missing now.") : "\nStill missing:\n" + SongHealth::describe (left)),
+                              juce::MessageBoxIconType::InfoIcon);
+        });
+    }), true);
 }

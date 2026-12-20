@@ -60,15 +60,15 @@ namespace Learn
                 mod.lessons.push_back ({ "1.2", "Sound check: speakers and headphones",
                     "If you cannot hear the app, nothing else matters. Here you choose where the sound goes and test it.", 3, {},
                 {
-                    task ("Audio Setup chooses where the sound comes out: the laptop speakers, headphones, or your audio interface. "
+                    task ("Settings > Audio Setup chooses where the sound comes out: the laptop speakers, headphones, or your audio interface. "
                           "With an audio interface, choose its ASIO driver for the shortest delay.",
-                          "id:btn.audioSetup", {}, "Open Audio Setup and look at the output device.", panelOpen ("Audio & MIDI Setup")),
-                    task ("Close Audio Setup, then go to the Engine & Devices page. The Audio Engine card shows the device in use and the delay (latency): under 15 ms is green and good for recording.",
+                          "id:btn.settings", {}, "Open Settings > Audio Setup and look at the output device.", panelOpen ("Audio & MIDI Setup")),
+                    task ("Close Settings > Audio Setup, then go to the Engine & Devices page. The Audio Engine card shows the device in use and the delay (latency): under 15 ms is green and good for recording.",
                           "id:tab.engine", {}, "Go to Engine & Devices.", onPage ("engine")),
                     task ("The test tone plays a steady note (A 440 Hz) so you can check your speakers or headphones.",
                           "Test Tone (A 440 Hz)", "engine", "Turn on the test tone and listen.",
                           [] (const Context& c) { return c.studio().isTestToneOn(); }),
-                    task ("Do you hear it? The Output meter on the right moves too. If the meter moves but you hear nothing, the sound is going to the wrong device: check Audio Setup again.",
+                    task ("Do you hear it? The Output meter on the right moves too. If the meter moves but you hear nothing, the sound is going to the wrong device: check Settings > Audio Setup again.",
                           "Test Tone (A 440 Hz)", "engine", "Turn the test tone off again.",
                           [] (const Context& c) { return ! c.studio().isTestToneOn(); }),
                     read ("If a note ever keeps sounding and will not stop, \"All Notes Off\" silences everything at once.", "All Notes Off", "engine"),
@@ -284,7 +284,7 @@ namespace Learn
                     "A good recording starts before you press Record: the right track, the right input, and a healthy level.", 5, "practice:studio",
                 {
                     read ("For singing you need a microphone and an audio interface (a sound card with a microphone input), and headphones, "
-                          "so the band does not leak into the microphone. Choose the interface in Audio Setup first (lesson 1.2).", "id:btn.audioSetup"),
+                          "so the band does not leak into the microphone. Choose the interface in Settings > Audio Setup first (lesson 1.2).", "id:btn.settings"),
                     read ("Only the laptop's own microphone for now? It works for ideas and practice: sit 20 to 30 cm from the laptop, switch off the fan and the air conditioner, "
                           "and close the windows. Wear earphones if you can: the microphone hears the speakers and records the band again (an echo). "
                           "After recording, right-click the recording: \"Remove the band that leaked in\", then \"Reduce background noise\", \"Normal\"."),
@@ -602,7 +602,7 @@ namespace Learn
                           "id:btn.sounds", {}, "Open the Sound Library.", panelOpen ("Sound Library")),
                     read ("Your own sounds: choose the instrument \"My Sounds\" on a track, then drag WAV files onto its panel. A one-shot (a clap, a shout of \"Hallelujah\") goes on one key; a note from an instrument is spread over the keyboard."),
                     task ("\"Plugins\" finds the VST3 plugins on the computer (Kontakt, a synth, effects you bought). Press \"Scan for plugins\" once; they then appear in the instrument menu and in Effects.",
-                          "id:btn.plugins", {}, "Open Plugins.", panelOpen ("Plugins")),
+                          "id:btn.settings", {}, "Open Settings > Plugins.", panelOpen ("Plugins")),
                     read ("Plugins run inside the app; a heavy one can make the sound crackle on a small laptop. If that happens, see lesson 14.2."),
                 } });
 
@@ -629,6 +629,8 @@ namespace Learn
                     openedBy (task ("Leave \"Keep the band parts I have edited\" on: a part you changed by hand is never replaced. Choose your settings and press \"Make the band\".",
                           "Make the band", "studio", "Make the band.", [] (const Context& c) { return c.hasBand(); }), "Band..."),
                     read ("Right-click any band clip for quick changes to that one player: play it simpler, normally or busier, change its sound, play it again, or remove it. The other players are not touched."),
+                    read ("The guitar alone (Band..., only Guitar ticked): it picks like a worship guitarist, a bass note on each chord and the strings ringing over each other. Try it on an Intro in Worship ballad."),
+                    read ("Just your chords on one instrument, no band: right-click the track > Play the Chord Track > Worship picking (or Held chords, Soft strum, Flowing piano, Bass roots). It keeps the track's sound and follows your chord changes."),
                 } });
 
                 mod.lessons.push_back ({ "11.8", "Psalmist: songs from your phone",
@@ -1055,7 +1057,7 @@ namespace Learn
                 {
                     task ("First: is the sound going to the right place? Engine & Devices, test tone. Hear it? The app is fine; the problem is in the song.",
                           "id:tab.engine", {}, "Go to Engine & Devices.", onPage ("engine")),
-                    read ("No test tone? Open Audio Setup. The output must be the speakers or headphones you are using. With an interface, choose its ASIO driver; unplugging it while the app runs may need a restart of the app.", "id:btn.audioSetup"),
+                    read ("No test tone? Open Settings > Audio Setup. The output must be the speakers or headphones you are using. With an interface, choose its ASIO driver; unplugging it while the app runs may need a restart of the app.", "id:btn.settings"),
                     read ("Only one track is silent? Check M (muted) and S (another track soloed silences the rest), the track's volume, and the master fader in the Mixer."),
                     read ("Chords that do not play? The Chord Track has no sound of its own (lesson 11.1). A MIDI track with no clips plays nothing either; your keyboard plays only the armed track (R)."),
                     read ("A note that will not stop? Press \"All Notes Off\" on Engine & Devices.", "All Notes Off", "engine"),
@@ -1064,8 +1066,8 @@ namespace Learn
                 mod.lessons.push_back ({ "14.2", "Crackles, clicks and delay",
                     "Crackles mean the laptop cannot keep up; delay means it is working with too much in hand. One setting balances the two.", 4, {},
                 {
-                    task ("The buffer size in Audio Setup is the balance: small (128) is quick to respond but works the laptop hard; big (512, 1024) is safe but delayed.",
-                          "id:btn.audioSetup", {}, "Open Audio Setup and look at the buffer size.", panelOpen ("Audio & MIDI Setup")),
+                    task ("The buffer size in Settings > Audio Setup is the balance: small (128) is quick to respond but works the laptop hard; big (512, 1024) is safe but delayed.",
+                          "id:btn.settings", {}, "Open Settings > Audio Setup and look at the buffer size.", panelOpen ("Audio & MIDI Setup")),
                     read ("Crackles: make the buffer bigger, plug in the charger (laptops slow down on battery), close the browser and WhatsApp, and freeze heavy plugins by exporting that track and muting the original."),
                     read ("Delay when you play the keyboard or hear yourself: a smaller buffer, and the ASIO driver of your interface. Recording with a big buffer is fine: the app moves the recording back by itself."),
                     task ("If recordings still land late, \"Check recording delay...\" measures it with a cable from an output to an input and corrects it for good.",
@@ -1084,7 +1086,7 @@ namespace Learn
                 mod.lessons.push_back ({ "14.4", "Keeping the studio healthy",
                     "Small habits keep years of songs safe and the app working well.", 3, {},
                 {
-                    read ("\"Updates\" checks for a new version of the app. Updates fix problems and add tools; your songs and sounds are kept.", "id:btn.updates"),
+                    read ("\"Settings > Check for updates\" looks for a new version of the app. Updates fix problems and add tools; your songs and sounds are kept.", "id:btn.settings"),
                     read ("Every week, copy Documents\\Gospel Production Studio to a flash drive or Google Drive. Versions (lesson 10.1) protect against mistakes; only a copy protects against a stolen or broken laptop."),
                     read ("Before a big change to a finished song, save a version with a name. Delete songs you will never use; keep everything else."),
                     read ("You have finished the whole course. A master is not someone who knows every button, but someone who finishes songs. Make one song a month and you will grow with every one. God bless your ministry!"),

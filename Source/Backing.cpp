@@ -89,9 +89,59 @@ namespace Backing
             return shape;
         }
 
+        // 1.46: the strings a worship guitarist picks over a chord (A3..B4): the chord's notes, its 9th on the
+        //       home chord, and the key's open strings (home note and fifth: E and B in E) left ringing over every
+        //       chord, unless they rub against it
+        std::vector<int> worshipPicking (const Theory::Chord& c, const Theory::Key& key)
+        {
+            const auto pcs = upperPcs (c, key);
+            const int rootPc = (key.tonic + c.root) % 12;
+            auto has = [&] (int iv) { return std::find (pcs.begin(), pcs.end(), (rootPc + iv) % 12) != pcs.end(); };
+            const bool minor = has (3) && ! has (4), major = has (4), fifth = has (7);
+            std::vector<int> set (pcs.begin(), pcs.end());
+            auto addIf = [&] (int pc)
+            {
+                const int iv = pcOf (pc - rootPc);
+                if (iv == 1 || iv == 6) return;                     // a b9 or b5 rubs
+                if (iv == 8 && fifth) return;                       // a b6 against the fifth
+                if (minor && iv == 4) return;
+                if (major && iv == 3) return;
+                if (std::find (set.begin(), set.end(), pcOf (pc)) == set.end()) set.push_back (pcOf (pc));
+            };
+            addIf (key.tonic);
+            addIf (key.tonic + 7);
+            if (c.root == 0) addIf (rootPc + 2);                    // the home chord's add9
+            int third = -1;
+            for (int iv : { 4, 3 }) if (has (iv)) { third = (rootPc + iv) % 12; break; }
+
+            std::vector<int> picked;
+            for (int n = 57; n <= 71 && picked.size() < 4; ++n)
+                if (std::find (set.begin(), set.end(), pcOf (n)) != set.end() && (picked.empty() || n - picked.back() >= 2))
+                    picked.push_back (n);
+            // The chord must be heard: its third (when it has one) is among the strings
+            if (third >= 0 && std::none_of (picked.begin(), picked.end(), [&] (int n) { return pcOf (n) == third; }))
+            {
+                int best = -1, bestD = 99;
+                for (int n = 57; n <= 71; ++n)
+                    if (pcOf (n) == third)
+                        for (size_t i = 1; i < picked.size(); ++i)
+                            if (std::abs (picked[i] - n) < bestD) { bestD = std::abs (picked[i] - n); best = (int) i; }
+                if (best > 0)
+                    for (int n = 57; n <= 71; ++n)
+                        if (pcOf (n) == third && std::abs (picked[(size_t) best] - n) == bestD) { picked[(size_t) best] = n; break; }
+                std::sort (picked.begin(), picked.end());
+            }
+            if (picked.empty()) picked.push_back (60 + pcOf (rootPc - 60));
+            return picked;
+        }
+
         // A few drum notes
         constexpr int kick = 36, snare = 38, crash = 49, hiTom = 50, midTom = 47, lowTom = 45, floorTom = 43;
     }
+
+    std::vector<int> pickingStrings (const Theory::Chord& c, const Theory::Key& key) { return worshipPicking (c, key); }
+
+    const juce::Identifier bandTrackId ("gpsBandTrackFor");      // 1.46: a track the band made for this player
 
     juce::String playerName (int p)
     {
@@ -357,6 +407,64 @@ namespace Backing
     //==========================================================================
     //  Arranging
     //==========================================================================
+    // 1.46: styles where the sound flows (worship, ballads, hymns, slow African worship): notes ring into the next
+    bool styleConnects (const Style& style)
+    {
+        const juce::String n (style.name);
+        if (n.containsIgnoreCase ("reggae") || n.containsIgnoreCase ("funk") || n.containsIgnoreCase ("shout")) return false;
+        for (auto* w : { "worship", "ballad", "hymn", "waltz", "rumba", "6/8", "12/8", "neo-soul" })
+            if (n.containsIgnoreCase (w)) return true;
+        return false;
+    }
+
+    // 1.46: the sound connects. Notes are only ever made longer, never shorter:
+    //  - in flowing styles each note rings until the player's next note (no gap, no sudden cut), up to a bar;
+    //  - in every style, the last chord and a chord before a gap fade on for up to 2 beats instead of stopping dead;
+    //  - short notes by design (guitar chicks, stabs: under 0.15 beat) stay short; the drums are left alone.
+    void connectSound (std::vector<Part>& parts, const std::vector<ChordTrack::Event>& events, const Style& style)
+    {
+        if (events.empty()) return;
+        const bool flows = styleConnects (style);
+        auto chordEndAt = [&] (double beat) -> std::pair<double, double>      // (this chord's end, the next chord's start or -1)
+        {
+            for (size_t i = 0; i < events.size(); ++i)
+            {
+                const double s0 = events[i].start, e0 = s0 + events[i].length;
+                if (beat >= s0 - 1.0e-6 && beat < e0 - 1.0e-6)
+                    return { e0, i + 1 < events.size() ? events[i + 1].start : -1.0 };
+            }
+            return { beat, -1.0 };
+        };
+        for (auto& pt : parts)
+        {
+            if (pt.player == drums || pt.notes.empty()) continue;
+            std::vector<double> onsets;
+            for (auto& n : pt.notes) onsets.push_back (n.start);
+            std::sort (onsets.begin(), onsets.end());
+            for (auto& n : pt.notes)
+            {
+                if (n.length < 0.15) continue;
+                const double end = n.start + n.length;
+                const auto it = std::upper_bound (onsets.begin(), onsets.end(), n.start + 0.03);
+                const double nextOnset = it != onsets.end() ? *it : -1.0;
+                double newEnd = end;
+                if (flows && nextOnset > 0.0)
+                    newEnd = juce::jmax (newEnd, juce::jmin (nextOnset - 0.02, n.start + 4.0));
+                // nothing follows soon: the chord fades on into the gap (or after the last chord)
+                const auto [chordEnd, nextChord] = chordEndAt (n.start);
+                const bool gapAfter = nextChord < 0.0 || nextChord > chordEnd + 0.25;
+                if (gapAfter && end >= chordEnd - 0.6 && (nextOnset < 0.0 || nextOnset > chordEnd + 0.25))
+                {
+                    const double room = nextChord < 0.0 ? 2.0 : juce::jmin (2.0, nextChord - chordEnd - 0.02);
+                    double fade = chordEnd + room;
+                    if (nextOnset > 0.0) fade = juce::jmin (fade, nextOnset - 0.02);
+                    newEnd = juce::jmax (newEnd, fade);
+                }
+                n.length = newEnd - n.start;
+            }
+        }
+    }
+
     std::vector<Part> arrange (const std::vector<ChordTrack::Event>& events, const std::vector<SectionSpan>& sections,
                                const Theory::Key& key, double bpb, const Settings& settings)
     {
@@ -529,6 +637,12 @@ namespace Backing
             int keysShapeFor = -1, organShapeFor = -1, guitarMean = 0, guitarShapeFor = -1;
             std::vector<int> guitarCurrent;
             bool arpLifted = true;
+            // 1.46: without the piano, the guitar picks like a worship guitarist on his own: a bass note
+            //       starts each chord, then the strings in the middle of the neck, each one left ringing
+            //       until the chord changes, with the key's open strings sounding over every chord
+            const bool soloPicking = p == guitar && ! settings.players[keys];
+            int pickBass = 0, pickShapeFor = -1;
+            std::vector<int> pickUpper;
             auto lead = [&] (const Theory::Chord& c, Theory::Voicing vt, const std::vector<int>& prev, int lo, int hi)
             {
                 std::vector<int> best;
@@ -659,6 +773,32 @@ namespace Backing
                             length = juce::jmin (length, 0.08);
                             return std::vector<int> (shape.end() - std::min<long> (3, (long) shape.size()), shape.end());
                         }
+                        if (sym == 'a' && soloPicking)
+                        {
+                            if (chordIdx != pickShapeFor)
+                            {
+                                pickShapeFor = chordIdx;
+                                pickUpper = worshipPicking (c, key);
+                                const int bassPc = (key.tonic + (c.bass >= 0 ? c.bass : c.root)) % 12;
+                                int best = 0, bestD = 1 << 20;
+                                for (int n = 40; n <= 52; ++n)          // low E string up to E3
+                                    if (pcOf (n) == bassPc)
+                                    {
+                                        const int d = pickBass > 0 ? std::abs (n - pickBass) : std::abs (n - 46);
+                                        if (d < bestD) { bestD = d; best = n; }
+                                    }
+                                pickBass = best;
+                            }
+                            // Ring on until the chord changes (as a guitarist lets the strings sound)
+                            length = juce::jmax (length, juce::jmin (nextChange (at) - at, 4.0));
+                            const double chordStart = events[(size_t) chordIdx].start;
+                            const int e = juce::jmax (0, juce::roundToInt ((at - chordStart) / eighth));
+                            if (e % 8 == 0) { velocity = accent ? 86 : 80; return { pickBass }; }
+                            static const int order[] = { 0, 1, 2, 3, 2, 1, 2 };
+                            const int u = order[(e % 8 - 1 + 7) % 7] % (int) std::max<size_t> (1, pickUpper.size());
+                            velocity = accent ? 76 : 68;
+                            return { pickUpper[(size_t) u] };
+                        }
                         if (sym == 'a')
                         {
                             std::vector<int> top (shape.end() - std::min<long> (4, (long) shape.size()), shape.end());
@@ -685,7 +825,7 @@ namespace Backing
                 const double at = gridStart + s * stepLen;
                 if (at < first - eps || at >= patternEnd - eps) continue;
                 const int inBar = s % stepsPerBar;
-                const char* pattern = style.patterns[p][isFull (at) ? 1 : 0];
+                const char* pattern = style.patterns[p][isFull (at) || soloPicking ? 1 : 0];      // 1.46: the guitar alone always picks
                 const int plen = (int) std::strlen (pattern);
                 const char sym = pattern[inBar % juce::jmax (1, plen)];
                 if (sym == '-' || sym == '=') continue;
@@ -1059,6 +1199,7 @@ namespace Backing
             for (int p = 0; p < numPlayers; ++p)
                 if (settings.players[p] && settings.level[p] != Settings::normal)
                     applyLevel (parts, events, key, p, settings.level[p], bpb);
+        connectSound (parts, events, style);
         if (! settings.sectionPlayers.empty())
             applySections (parts, sections, settings.sectionPlayers);
         applyBandStrength (parts, sections);
@@ -1362,6 +1503,14 @@ namespace Backing
         return juce::JSON::toString (juce::var (o), true);
     }
 
+    Settings Settings::firstChoice()
+    {
+        Settings s;
+        for (auto& p : s.players) p = false;
+        s.followSections = s.fills = s.ending = s.answer = s.drumVariation = s.growth = false;
+        return s;
+    }
+
     Settings Settings::fromString (const juce::String& text)
     {
         Settings s;
@@ -1399,6 +1548,9 @@ namespace Backing
     {
         const auto text = edit.state.getProperty ("gpsBandSettings").toString();
         if (text.isNotEmpty()) return Settings::fromString (text);
+        // 1.46: a song that never had a band: nothing is ticked and the extras are off, until you choose them
+        if (! edit.state.hasProperty ("gpsBandStyle"))
+            return Settings::firstChoice();
         // A band made before 1.6: only its style and players were kept
         Settings s;
         const auto name = edit.state.getProperty ("gpsBandStyle").toString();
@@ -1591,6 +1743,9 @@ namespace Backing
 
     te::AudioTrack* findTrackFor (te::Edit& edit, int player)
     {
+        // 1.46: the band's own track for this player first (made when your track already had your notes)
+        for (auto* t : Mixing::getSongTracks (edit))
+            if ((int) t->state.getProperty (bandTrackId, -1) == player && StudioEngine::isInstrumentTrack (*t)) return t;
         te::AudioTrack* byName = nullptr;
         for (auto* t : Mixing::getSongTracks (edit))
         {
@@ -1809,7 +1964,7 @@ namespace Backing
         const double last = events.back().start + events.back().length;
 
         static const juce::uint32 colours[] = { 0xff5b8def, 0xffd4a843, 0xffc9774a, 0xff8fc96b, 0xffe07a4f };
-        juce::StringArray made, created, kept, newSounds;
+        juce::StringArray made, created, kept, newSounds, soundKept;
         int ownClips = 0;
         juce::StringArray leftToYou;
         for (auto& part : parts)
@@ -1817,24 +1972,67 @@ namespace Backing
             const int p = part.player;
             auto* track = findTrackFor (edit, p);
             const auto wanted = settings.sound[p];
+            // 1.46: a track you set up keeps your sound, and the band never writes over your own notes there
+            bool bandOwned = track != nullptr && (int) track->state.getProperty (bandTrackId, -1) == p;
+            auto userNotesOn = [&] (te::AudioTrack& t, int& notes)
+            {
+                bool any = false;
+                notes = 0;
+                for (auto* c : t.getClips())
+                {
+                    if (isBandClip (*c) || c->getName() == "Chords (from Chord Track)") continue;
+                    const auto b0 = ts.toBeats (c->getPosition().getStart()).inBeats(), b1 = ts.toBeats (c->getPosition().getEnd()).inBeats();
+                    if (b1 <= first || b0 >= last) continue;
+                    any = true;
+                    if (auto* mc = dynamic_cast<te::MidiClip*> (c)) notes += mc->getSequence().getNumNotes();
+                    else notes += 1000;      // a recording
+                }
+                return any;
+            };
+            auto makeFor = [&] (const juce::String& name, const juce::String& inst) -> te::AudioTrack*
+            {
+                auto* made = makeTrack ? makeTrack (p, name, juce::Colour (colours[p]), inst)
+                                       : makeOwnTrack (edit, name, juce::Colour (colours[p]), inst);
+                if (made != nullptr) made->state.setProperty (bandTrackId, p, um);
+                return made;
+            };
+            if (track != nullptr && ! bandOwned)
+            {
+                int notes = 0;
+                const bool yoursHere = userNotesOn (*track, notes);
+                const bool leaveToYou = settings.aroundMe && settings.onlyPlayer != p && notes >= 8;
+                if (yoursHere && ! leaveToYou)
+                {
+                    // Your notes stay as they are: the band plays this part on a track of its own, with your sound
+                    const auto yourSound = StudioEngine::getInstrumentId (*track);
+                    auto* own = makeFor (track->getName() + " (band)", yourSound.isNotEmpty() ? yourSound : instrumentFor (p, style));
+                    if (own == nullptr) continue;
+                    created.add (own->getName());
+                    track = own;
+                    bandOwned = true;
+                }
+            }
             if (track == nullptr)
             {
                 const auto name = p == keys ? juce::String ("Piano") : playerName (p);
                 const auto inst = wanted.isNotEmpty() && ! wanted.startsWith ("sfz:") ? wanted : instrumentFor (p, style);
-                track = makeTrack ? makeTrack (p, name, juce::Colour (colours[p]), inst)
-                                  : makeOwnTrack (edit, name, juce::Colour (colours[p]), inst);
+                track = makeFor (name, inst);
                 if (track == nullptr) continue;
                 if (wanted.startsWith ("sfz:") && setSound) setSound (*track, wanted);
                 created.add (track->getName());
+                bandOwned = true;
             }
-            else if (wanted.isNotEmpty() && setSound && currentSoundId (*track) != wanted)
+            else if (bandOwned && wanted.isNotEmpty() && setSound && currentSoundId (*track) != wanted)
             {
                 setSound (*track, wanted);
                 newSounds.add (track->getName() + ": " + labelFor (wanted).upToFirstOccurrenceOf ("  (", false, false));
             }
+            else if (! bandOwned && wanted.isNotEmpty() && currentSoundId (*track) != wanted)
+                soundKept.add (track->getName());
 
             // The organ still on its first setting ("Gospel Full", loud and gritty) gets one that suits the style
-            if (p == organ)
+            // (only on the band's own organ track: an organ you set up keeps your registration)
+            if (p == organ && bandOwned)
                 if (auto* op = dynamic_cast<OrganPlugin*> (StudioEngine::getInstrumentPlugin (*track)))
                 {
                     const auto& full = OrganPlugin::presets().front();
@@ -1889,8 +2087,10 @@ namespace Backing
                 }
             }
 
+            double clipEnd = last + 0.01;          // 1.46: long enough for the last chord to fade on
+            for (auto& n : part.notes) clipEnd = juce::jmax (clipEnd, n.start + n.length + 0.01);
             auto clip = track->insertMIDIClip ("Band: " + juce::String (style.name),
-                                               te::TimeRange (ts.toTime (te::BeatPosition::fromBeats (first)), ts.toTime (te::BeatPosition::fromBeats (last + 0.01))), nullptr);
+                                               te::TimeRange (ts.toTime (te::BeatPosition::fromBeats (first)), ts.toTime (te::BeatPosition::fromBeats (clipEnd))), nullptr);
             if (clip == nullptr) continue;
             clip->state.setProperty (bandId, style.name, um);
             clip->state.setProperty (playerId, p, um);
@@ -2009,6 +2209,8 @@ namespace Backing
             report << " New tracks: " << created.joinIntoString (", ") << ".";
         if (! newSounds.isEmpty())
             report << " New sounds: " << newSounds.joinIntoString (", ") << ".";
+        if (! soundKept.isEmpty())
+            report << " Kept your sound on " << soundKept.joinIntoString (", ") << " (change it there with Change instrument).";
         if (! kept.isEmpty())
             report << " Kept the part" << (kept.size() > 1 ? "s" : "") << " you edited: " << kept.joinIntoString (", ")
                    << " (right-click it, \"Band: play it again\", to replace it).";
@@ -2375,7 +2577,10 @@ namespace Backing
                     levels[(size_t) p]->setEnabled (s.players[p]);
                     sounds[(size_t) p]->setEnabled (s.players[p]);
                 }
-                makeButton.setEnabled (! events.empty());
+                bool anyPlayer = s.lead;
+                for (int pl = 0; pl < numPlayers; ++pl) anyPlayer = anyPlayer || s.players[pl];
+                makeButton.setEnabled (! events.empty() && anyPlayer);
+                if (! events.empty() && ! anyPlayer) info.setText (t + "\nTick the players you want: nothing plays until you choose.", juce::dontSendNotification);
                 bool any = false;
                 for (auto* tr : te::getAudioTracks (*edit))
                     for (auto* c : tr->getClips()) any = any || isBandClip (*c);

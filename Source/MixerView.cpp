@@ -563,9 +563,14 @@ public:
         g.setColour (colour);
         g.fillRoundedRectangle (r.withHeight (4.0f), 2.0f);
 
+        // 1.50: the whole name: smaller letters before it is cut short
         g.setColour (text);
-        g.setFont (studioFont (13.0f, true));
-        g.drawText (name(), nameArea, juce::Justification::centred, true);
+        {
+            float size = 13.0f;
+            while (size > 9.5f && juce::GlyphArrangement::getStringWidth (studioFont (size, true), name()) > (float) nameArea.getWidth()) size -= 0.5f;
+            g.setFont (studioFont (size, true));
+            g.drawText (name(), nameArea, juce::Justification::centred, true);
+        }
         g.setColour (textDim);
         g.setFont (studioFont (10.5f));
         g.drawText (lastSubtitle, subArea, juce::Justification::centred, true);
@@ -593,6 +598,21 @@ public:
         g.setColour (text);
         g.setFont (studioFont (12.0f, true));
         g.drawText (dbText ((float) fader.getValue()) + " dB", dbArea, juce::Justification::centred);
+
+        // 1.50: the fader's dB scale, beside it
+        if (! scaleArea.isEmpty())
+        {
+            g.setFont (studioFont (9.5f));
+            for (const double db : { 6.0, 0.0, -6.0, -12.0, -24.0, -48.0 })
+            {
+                const auto y = (float) fader.getY() + (float) fader.getPositionOfValue (db);
+                g.setColour (db == 0.0 ? text.withAlpha (0.85f) : textDim);
+                g.fillRect ((float) scaleArea.getX(), y, 4.0f, 1.0f);
+                g.drawText (db > 0 ? "+" + juce::String ((int) db) : juce::String ((int) db),
+                            juce::Rectangle<float> ((float) scaleArea.getX() + 4.0f, y - 6.0f, (float) scaleArea.getWidth() - 4.0f, 12.0f),
+                            juce::Justification::centredRight, false);
+            }
+        }
     }
 
     void resized() override
@@ -639,9 +659,11 @@ public:
         dbArea = r.removeFromBottom (18);
         r.removeFromBottom (2);
 
+        // 1.50: meter, then a dB scale, then the fader
         auto faderArea = r;
-        meter.setBounds (faderArea.removeFromRight (18));
-        faderArea.removeFromRight (4);
+        meter.setBounds (faderArea.removeFromRight (20));
+        faderArea.removeFromRight (2);
+        scaleArea = faderArea.removeFromRight (22);
         fader.setBounds (faderArea);
     }
 
@@ -746,7 +768,7 @@ private:
     juce::Slider sends[Mixing::numBuses], pan, fader;
     Meter meter;
     juce::TextButton muteButton { "M" }, soloButton { "S" }, masteringButton { "Mastering" }, analyserButton { "Analyser" };
-    juce::Rectangle<int> nameArea, subArea, outArea, sendLabels[Mixing::numBuses], panLabel, dbArea;
+    juce::Rectangle<int> nameArea, scaleArea, subArea, outArea, sendLabels[Mixing::numBuses], panLabel, dbArea;
     juce::String lastSubtitle, lastOutput;
 
     bool canRoute() const   { return kind == Kind::track && ! Mixing::isGroupBus (*track); }

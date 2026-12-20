@@ -772,9 +772,9 @@ void ChordPanel::resized()
     auto shared = area.removeFromBottom (62);
     {
         auto row1 = shared.removeFromTop (28);
-        lengthBox.setBounds (row1.removeFromLeft ((row1.getWidth() - 8) * 30 / 100));
+        lengthBox.setBounds (row1.removeFromLeft ((row1.getWidth() - 8) * 34 / 100));
         row1.removeFromLeft (4);
-        leftHandBox.setBounds (row1.removeFromRight ((row1.getWidth() - 4) * 38 / 100));
+        leftHandBox.setBounds (row1.removeFromRight ((row1.getWidth() - 4) * 36 / 100));
         row1.removeFromRight (4);
         voicingBox.setBounds (row1);
 
@@ -790,13 +790,14 @@ void ChordPanel::resized()
         auto p = area;
         auto builder = p.removeFromBottom (28);
         p.removeFromBottom (6);
-        degreeBox.setBounds (builder.removeFromLeft (62));
+        // 1.47: tighter, so the chord type stays readable in the narrower palette
+        degreeBox.setBounds (builder.removeFromLeft (52));
         builder.removeFromLeft (4);
-        addBuiltButton.setBounds (builder.removeFromRight (50));
+        addBuiltButton.setBounds (builder.removeFromRight (46));
         builder.removeFromRight (4);
-        hearBuiltButton.setBounds (builder.removeFromRight (52));
+        hearBuiltButton.setBounds (builder.removeFromRight (48));
         builder.removeFromRight (4);
-        bassBox.setBounds (builder.removeFromRight (76));
+        bassBox.setBounds (builder.removeFromRight (66));
         builder.removeFromRight (4);
         qualityBox.setBounds (builder);
         paletteViewport.setBounds (p);
